@@ -24,6 +24,8 @@ Windows에서는 활성화 명령으로 `.venv\Scripts\activate`를 사용합니
 
 노트북의 `model_name`을 `clip.available_models()`에 표시된 이름으로 바꾸어 모델 크기를 선택합니다. 가중치와 CIFAR-10은 처음 실행할 때 다운로드됩니다. Jetson 환경의 패키지 호환성은 확인되지 않았습니다.
 
+추론 셀의 `random_sample`을 `True`로 설정하면 실행할 때마다 무작위 샘플을 선택하고, `False`로 설정하면 첫 번째 샘플을 사용합니다.
+
 ## Colab에서 실행
 
 Colab에서 **런타임 → 런타임 유형 변경 → GPU**를 선택합니다. `experiment.ipynb`를 Colab에서 열고 첫 셀을 실행하기 전에 아래를 별도 셀에서 실행합니다.
