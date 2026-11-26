@@ -1,0 +1,10 @@
+torch
+torchvision
+numpy
+pillow
+ftfy
+regex
+tqdm
+packaging
+notebook
+ipykernel
