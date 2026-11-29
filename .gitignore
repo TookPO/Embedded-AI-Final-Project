@@ -4,5 +4,6 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 /data/
+/caching/runs/
 .DS_Store
 .pytest_cache/

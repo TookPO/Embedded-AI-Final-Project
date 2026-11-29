@@ -9,3 +9,4 @@ tqdm
 packaging
 notebook
 ipykernel
+matplotlib

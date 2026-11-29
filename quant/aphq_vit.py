@@ -264,7 +264,7 @@ def quantize_clip_mlp_weights(
         ):
             scale = scale.to(device=linear.weight.device, dtype=linear.weight.dtype)
             normalized = linear.weight / scale
-            rounded = torch.floor(normalized) + (normalized - torch.floor(normalized) >= 0.5)
+            rounded = torch.floor(normalized) + (alpha >= 0).to(normalized.dtype)
             destination.weight.copy_(
                 (rounded.clamp(-qmax, qmax) * scale).to(destination.weight.dtype)
             )
