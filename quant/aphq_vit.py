@@ -1,4 +1,5 @@
 import copy
+import math
 from typing import Callable
 
 import torch
@@ -267,4 +268,328 @@ def quantize_clip_mlp_weights(
             destination.weight.copy_(
                 (rounded.clamp(-qmax, qmax) * scale).to(destination.weight.dtype)
             )
+    return result
+
+
+def _batches(data: torch.Tensor | tuple[torch.Tensor, ...], name: str) -> tuple[torch.Tensor, ...]:
+    if isinstance(data, torch.Tensor):
+        batches = (data,)
+    elif data is None:
+        raise ValueError("{} is required".format(name))
+    else:
+        batches = tuple(data)
+    if not batches or any(not isinstance(batch, torch.Tensor) or batch.ndim == 0
+                          or batch.shape[0] == 0 for batch in batches):
+        raise ValueError("{} must contain non-empty tensor batches".format(name))
+    return batches
+
+
+def _collect_clip_mlp_data(model, encoder, image_batches, tokens, block, batch_size):
+    inputs = []
+
+    def capture_input(_module, module_inputs):
+        inputs.append(module_inputs[0].detach().cpu())
+
+    handle = block.register_forward_pre_hook(capture_input)
+    try:
+        with torch.no_grad():
+            if encoder == "image":
+                device = next(model.parameters()).device
+                for images in image_batches:
+                    for start in range(0, images.shape[0], batch_size):
+                        model.encode_image(images[start:start + batch_size].to(device))
+            else:
+                model.encode_text(tokens)
+    finally:
+        handle.remove()
+    if not inputs:
+        raise ValueError("No validation activations captured for the selected CLIP block")
+
+    block_input = torch.cat(inputs, dim=1).to(next(model.parameters()).device)
+    with torch.no_grad():
+        residual = block_input + block.attention(block.ln_1(block_input))
+        mlp_input = block.ln_2(residual)
+        reference_output = block.mlp(mlp_input)
+    return residual.detach(), mlp_input.detach(), reference_output.detach()
+
+
+def _zero_shot_reference(model, image_batches, tokens, temperature, batch_size):
+    device = next(model.parameters()).device
+    with torch.no_grad():
+        text_features = model.encode_text(tokens)
+        text_features = text_features / text_features.norm(dim=1, keepdim=True).clamp_min(1e-12)
+        image_features = []
+        for images in image_batches:
+            for start in range(0, images.shape[0], batch_size):
+                features = model.encode_image(images[start:start + batch_size].to(device))
+                image_features.append(
+                    features / features.norm(dim=1, keepdim=True).clamp_min(1e-12)
+                )
+        image_features = torch.cat(image_features, dim=0)
+        logits = model.logit_scale.exp() * image_features @ text_features.t()
+        probabilities = F.softmax(logits / temperature, dim=-1)
+    return image_features.detach(), text_features.detach(), probabilities.detach()
+
+
+def _continue_image_from_mlp(model, block_index, residual, mlp_output):
+    x = residual + mlp_output
+    for block in model.visual.transformer.resblocks[block_index + 1:]:
+        x = block(x)
+    x = x.permute(1, 0, 2)
+    features = model.visual.ln_post(x[:, 0, :])
+    if model.visual.proj is not None:
+        features = features @ model.visual.proj
+    return features / features.norm(dim=1, keepdim=True).clamp_min(1e-12)
+
+
+def _continue_text_from_mlp(model, block_index, residual, mlp_output, tokens):
+    x = residual + mlp_output
+    for block in model.transformer.resblocks[block_index + 1:]:
+        x = block(x)
+    x = x.permute(1, 0, 2)
+    x = model.ln_final(x).type(model.dtype)
+    x = x[torch.arange(x.shape[0], device=x.device), tokens.argmax(dim=-1)]
+    features = x @ model.text_projection
+    return features / features.norm(dim=1, keepdim=True).clamp_min(1e-12)
+
+
+def _aph_downstream_loss(
+    model,
+    encoder,
+    block_index,
+    residual,
+    tokens,
+    image_features,
+    text_features,
+    target_probabilities,
+    temperature,
+    batch_size,
+):
+    if encoder == "image":
+        sample_count = residual.shape[1]
+
+        def loss(mlp_output):
+            weighted_loss = mlp_output.new_zeros(())
+            for start in range(0, sample_count, batch_size):
+                end = min(start + batch_size, sample_count)
+                replacement = mlp_output[:, start:end].to(dtype=residual.dtype)
+                predicted_images = _continue_image_from_mlp(
+                    model, block_index, residual[:, start:end], replacement
+                )
+                logits = model.logit_scale.exp() * predicted_images @ text_features.t()
+                batch_loss = F.kl_div(
+                    F.log_softmax(logits / temperature, dim=-1),
+                    target_probabilities[start:end],
+                    reduction="batchmean",
+                )
+                weighted_loss = weighted_loss + batch_loss * (end - start)
+            return weighted_loss / sample_count
+    else:
+        def loss(mlp_output):
+            replacement = mlp_output.to(dtype=residual.dtype)
+            predicted_text = _continue_text_from_mlp(
+                model, block_index, residual, replacement, tokens
+            )
+            logits = model.logit_scale.exp() * image_features @ predicted_text.t()
+            return F.kl_div(
+                F.log_softmax(logits / temperature, dim=-1),
+                target_probabilities,
+                reduction="batchmean",
+            )
+    return loss
+
+
+def _process_aphq_encoder(
+    result,
+    teacher,
+    encoder,
+    image_batches,
+    tokens,
+    image_features,
+    text_features,
+    target_probabilities,
+    *,
+    weight_bits,
+    iterations,
+    batch_size,
+    mlp_learning_rate,
+    weight_learning_rate,
+    regularization,
+    beta_start,
+    beta_end,
+    rounding_warmup,
+    activation_percentile,
+    clamp_weight,
+    temperature,
+    aph_perturbation,
+):
+    transformer = result.visual.transformer if encoder == "image" else result.transformer
+    for block_index, block in enumerate(transformer.resblocks):
+        residual, mlp_inputs, reference_outputs = _collect_clip_mlp_data(
+            result, encoder, image_batches, tokens, block, batch_size
+        )
+        downstream_loss = _aph_downstream_loss(
+            teacher,
+            encoder,
+            block_index,
+            residual,
+            tokens,
+            image_features,
+            text_features,
+            target_probabilities,
+            temperature,
+            batch_size,
+        )
+
+        peak = float(reference_outputs.detach().abs().max())
+        representable_step = torch.finfo(reference_outputs.dtype).eps * max(peak, 1e-12)
+        perturbation = max(aph_perturbation, representable_step)
+        # Raise finite-difference epsilon to the activation precision for low-precision checkpoints.
+        aph_weights = estimate_aph_weights(
+            reference_outputs.float(),
+            downstream_loss,
+            sample_dim=1,
+            perturbation=perturbation,
+        )
+        reconstructed = reconstruct_clip_mlp(
+            block,
+            mlp_inputs,
+            reference_outputs,
+            aph_weights,
+            activation_percentile=activation_percentile,
+            iterations=iterations,
+            batch_size=batch_size,
+            learning_rate=mlp_learning_rate,
+            clamp_weight=clamp_weight,
+        )
+        with torch.no_grad():
+            quantization_target = reconstructed.mlp(mlp_inputs)
+        quantized = quantize_clip_mlp_weights(
+            reconstructed,
+            mlp_inputs,
+            quantization_target,
+            aph_weights,
+            weight_bits=weight_bits,
+            iterations=iterations,
+            batch_size=batch_size,
+            learning_rate=weight_learning_rate,
+            regularization=regularization,
+            beta_start=beta_start,
+            beta_end=beta_end,
+            rounding_warmup=rounding_warmup,
+        )
+        transformer.resblocks[block_index] = quantized
+
+
+def quantize_aphq_vit(
+    model: nn.Module,
+    calibration_images: torch.Tensor | tuple[torch.Tensor, ...],
+    calibration_tokens: torch.Tensor,
+    *,
+    weight_bits: int = 4,
+    quantize_image: bool = True,
+    quantize_text: bool = True,
+    iterations: int = 20000,
+    batch_size: int = 32,
+    mlp_learning_rate: float = 4e-5,
+    weight_learning_rate: float = 1e-3,
+    regularization: float = 0.01,
+    beta_start: float = 20.0,
+    beta_end: float = 2.0,
+    rounding_warmup: float = 0.2,
+    activation_percentile: float = 0.99,
+    clamp_weight: float = 2.0,
+    temperature: float = 20.0,
+    aph_perturbation: float = 1e-6,
+) -> nn.Module:
+    # Apply APH-weighted ReLU reconstruction and learned weight rounding to CLIP ViT MLPs.
+    # Calibration images and class prompts must come from the validation split.
+    from clip.model import CLIP, VisionTransformer
+
+    if not isinstance(model, CLIP) or not isinstance(model.visual, VisionTransformer):
+        raise TypeError("Only non-JIT OpenAI CLIP ViT models are supported")
+    if not isinstance(quantize_image, bool) or not isinstance(quantize_text, bool):
+        raise ValueError("Encoder selection flags must be booleans")
+    if any(isinstance(value, bool) or not isinstance(value, int)
+           for value in (weight_bits, iterations, batch_size)):
+        raise ValueError("weight_bits, iterations, and batch_size must be integers")
+    if not 2 <= weight_bits <= 8 or iterations < 1 or batch_size < 1:
+        raise ValueError("Invalid weight bit-width, iteration count, or batch size")
+    numeric = (
+        mlp_learning_rate, weight_learning_rate, regularization, beta_start, beta_end,
+        rounding_warmup, activation_percentile, clamp_weight, temperature, aph_perturbation,
+    )
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           or not math.isfinite(value) for value in numeric):
+        raise ValueError("Optimization settings must be finite numbers")
+    if (mlp_learning_rate <= 0 or weight_learning_rate <= 0 or regularization < 0
+            or beta_start <= 0 or beta_end <= 0 or not 0 <= rounding_warmup < 1
+            or not 0 < activation_percentile < 1 or clamp_weight < 0
+            or temperature <= 0 or aph_perturbation <= 0):
+        raise ValueError("Invalid APHQ-ViT optimization settings")
+    if not quantize_image and not quantize_text:
+        return copy.deepcopy(model).eval()
+
+    image_batches = _batches(calibration_images, "calibration_images")
+    for images in image_batches:
+        if (images.ndim != 4 or not images.is_floating_point()
+                or not torch.isfinite(images).all().item()):
+            raise ValueError("Calibration images must be finite floating-point NCHW tensors")
+    if (not isinstance(calibration_tokens, torch.Tensor) or calibration_tokens.ndim != 2
+            or calibration_tokens.shape[0] == 0):
+        raise ValueError("calibration_tokens must be a non-empty [classes, context_length] tensor")
+    if (calibration_tokens.shape[1] != model.context_length
+            or calibration_tokens.dtype not in (torch.int32, torch.int64)):
+        raise ValueError("Invalid CLIP token shape or dtype")
+    if ((calibration_tokens < 0).any().item()
+            or (calibration_tokens >= model.vocab_size).any().item()):
+        raise ValueError("Token IDs are outside the CLIP vocabulary")
+
+    teacher = copy.deepcopy(model).eval()
+    teacher.requires_grad_(False)
+    result = copy.deepcopy(model).eval()
+    device = next(result.parameters()).device
+    tokens = calibration_tokens.to(device=device, dtype=torch.long)
+    image_features, text_features, target_probabilities = _zero_shot_reference(
+        teacher, image_batches, tokens, temperature, batch_size
+    )
+    options = dict(
+        weight_bits=weight_bits,
+        iterations=iterations,
+        batch_size=batch_size,
+        mlp_learning_rate=mlp_learning_rate,
+        weight_learning_rate=weight_learning_rate,
+        regularization=regularization,
+        beta_start=beta_start,
+        beta_end=beta_end,
+        rounding_warmup=rounding_warmup,
+        activation_percentile=activation_percentile,
+        clamp_weight=clamp_weight,
+        temperature=temperature,
+        aph_perturbation=aph_perturbation,
+    )
+    if quantize_image:
+        _process_aphq_encoder(
+            result,
+            teacher,
+            "image",
+            image_batches,
+            tokens,
+            image_features,
+            text_features,
+            target_probabilities,
+            **options,
+        )
+    if quantize_text:
+        _process_aphq_encoder(
+            result,
+            teacher,
+            "text",
+            image_batches,
+            tokens,
+            image_features,
+            text_features,
+            target_probabilities,
+            **options,
+        )
     return result
