@@ -10,6 +10,7 @@ import clip.clip as clip_loader
 import torch
 from PIL import Image
 
+
 # to generate (input or)candidate texts (because this work is too long)
 CLASSES = (
     "airplane", "automobile", "bird", "cat", "deer",
