@@ -224,6 +224,63 @@ def _subset_identity(dataset, indices, split, samples_per_class, seed, transform
     return _json_hash(manifest), manifest
 
 
+def _replace_overlapping_calibration(dataset, indices, manifest, evaluation_hashes, seed):
+    selected = set(indices)
+    grouped_overlaps = [[] for _ in dataset.classes]
+    for index, sample in zip(indices, manifest["samples"]):
+        if sample["sha256"] in evaluation_hashes:
+            grouped_overlaps[sample["label"]].append((index, sample))
+    replacements = []
+    rejected_candidates = 0
+    root = Path(dataset.root)
+    for label, overlaps in enumerate(grouped_overlaps):
+        if not overlaps:
+            continue
+        candidates = [
+            index for index, (_, candidate_label) in enumerate(dataset.samples)
+            if candidate_label == label and index not in selected
+        ]
+        random.Random(seed + label).shuffle(candidates)
+        accepted = []
+        for index in candidates:
+            path, _ = dataset.samples[index]
+            digest = _file_hash(path)
+            if digest in evaluation_hashes:
+                rejected_candidates += 1
+                continue
+            accepted.append((index, path, digest))
+            if len(accepted) == len(overlaps):
+                break
+        if len(accepted) < len(overlaps):
+            raise ValueError(
+                f"Cannot replace {len(overlaps)} overlapping calibration samples in "
+                f"valid class {dataset.classes[label]}: only {len(accepted)} unused "
+                "candidates do not overlap the selected test files. "
+                "Evaluation and dataset files were not changed."
+            )
+        for (old_index, old_sample), (new_index, path, digest) in zip(overlaps, accepted):
+            selected.remove(old_index)
+            selected.add(new_index)
+            replacements.append({
+                "class": dataset.classes[label],
+                "label": label,
+                "removed_path": old_sample["path"],
+                "removed_sha256": old_sample["sha256"],
+                "replacement_path": Path(path).relative_to(root).as_posix(),
+                "replacement_sha256": digest,
+            })
+    return sorted(selected), {
+        "policy": "replace selected valid/test byte duplicates within the same valid class",
+        "seed": seed,
+        "initial_overlapping_sample_count": len(replacements),
+        "initial_overlapping_unique_hash_count": len({
+            sample["removed_sha256"] for sample in replacements
+        }),
+        "rejected_replacement_candidate_count": rejected_candidates,
+        "replacements": replacements,
+    }
+
+
 def _loader(dataset, indices, batch_size, workers):
     return DataLoader(
         Subset(dataset, indices),
@@ -277,11 +334,37 @@ def _prepare_dataset(data_root, preprocess, seed, config):
         seed + 100_000,
         transform_name,
     )
-    calibration_hashes = {
-        sample["sha256"] for sample in calibration_manifest["samples"]
-    }
     evaluation_hashes = {
         sample["sha256"] for sample in evaluation_manifest["samples"]
+    }
+    calibration_indices, overlap_audit = _replace_overlapping_calibration(
+        calibration_set, calibration_indices, calibration_manifest, evaluation_hashes, seed
+    )
+    replacement_count = overlap_audit["initial_overlapping_sample_count"]
+    if replacement_count:
+        calibration_id, calibration_manifest = _subset_identity(
+            calibration_set,
+            calibration_indices,
+            "valid",
+            config["calibration_per_class"],
+            seed,
+            transform_name,
+        )
+        overlap_audit["evaluation_subset_id"] = evaluation_id
+        calibration_manifest["overlap_replacement"] = overlap_audit
+        calibration_id = _json_hash(calibration_manifest)
+    print(
+        f"CINIC-10 calibration/test byte overlap: {replacement_count} selected valid "
+        f"samples replaced ({overlap_audit['initial_overlapping_unique_hash_count']} "
+        "unique hashes); selected test files are unchanged. "
+        "SHA-256 equality alone does not establish the dataset/extraction cause."
+    )
+    for label, name in enumerate(calibration_set.classes):
+        count = sum(item["label"] == label for item in overlap_audit["replacements"])
+        if count:
+            print(f"  valid/{name}: replaced {count} calibration samples within the same class")
+    calibration_hashes = {
+        sample["sha256"] for sample in calibration_manifest["samples"]
     }
     if calibration_hashes & evaluation_hashes:
         raise ValueError("CINIC-10 calibration and evaluation subsets contain identical image files")

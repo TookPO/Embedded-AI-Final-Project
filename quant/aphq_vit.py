@@ -25,14 +25,32 @@ def estimate_aph_weights(
     if perturbation <= 0:
         raise ValueError("perturbation must be positive")
 
+    chunks = getattr(downstream_loss, "chunks", None)
     gradients = []
     for sign in (1.0, -1.0):
-        perturbed = output.detach().requires_grad_(True)
-        loss = downstream_loss(perturbed + sign * perturbation)
-        if loss.ndim != 0:
-            raise ValueError("downstream_loss must return a scalar tensor")
-        gradient = torch.autograd.grad(loss, perturbed)[0]
-        gradients.append(gradient.detach())
+        if chunks is None:
+            perturbed = output.detach().requires_grad_(True)
+            loss = downstream_loss(perturbed + sign * perturbation)
+            if loss.ndim != 0:
+                raise ValueError("downstream_loss must return a scalar tensor")
+            gradient = torch.autograd.grad(loss, perturbed)[0]
+            gradients.append(gradient.detach())
+            continue
+        # A sample-separable loss sum_b L_b(output[..., b, ...]) has an exact gradient equal to
+        # the per-chunk gradients concatenated along sample_dim; freeing each graph bounds memory.
+        parts = []
+        for start, end, chunk_loss in chunks:
+            perturbed = output.detach().narrow(sample_dim, start, end - start).clone().requires_grad_(True)
+            loss = chunk_loss(perturbed + sign * perturbation)
+            if loss.ndim != 0:
+                raise ValueError("chunk losses must return scalar tensors")
+            parts.append(torch.autograd.grad(loss, perturbed)[0].detach())
+            del loss, perturbed
+        gradient = torch.cat(parts, dim=sample_dim)
+        if gradient.shape != output.shape:
+            raise ValueError("downstream_loss chunks must cover every sample exactly once")
+        gradients.append(gradient)
+        del parts
 
     importance = (gradients[0] - gradients[1]).abs() / (2.0 * perturbation)
     importance = importance.mean(dim=sample_dim, keepdim=True)
@@ -71,10 +89,24 @@ def _validate_clip_mlp_block(block: nn.Module) -> None:
 
 def _positive_percentile(values: torch.Tensor, percentile: float) -> torch.Tensor:
     positive = values.detach().reshape(-1)
+    if positive.numel() == 0:
+        raise ValueError("calibration activations must not be empty")
+    if not torch.isfinite(positive).all().item():
+        raise ValueError("calibration activations contain non-finite values")
     positive = positive[positive > 0]
     if positive.numel() == 0:
-        raise ValueError("calibration activations contain no positive values")
-    return torch.quantile(positive.float(), percentile).to(values.dtype)
+        # A zero upper bound is exact when calibration has no positive activations.
+        return values.new_zeros(())
+    positive = positive.float()
+    # Linear-interpolated order statistics avoid torch.quantile's 2**24 size limit.
+    position = percentile * (positive.numel() - 1)
+    lower_index = math.floor(position)
+    upper_index = math.ceil(position)
+    lower = positive.kthvalue(lower_index + 1).values
+    if lower_index == upper_index:
+        return lower.to(values.dtype)
+    upper = positive.kthvalue(upper_index + 1).values
+    return torch.lerp(lower, upper, position - lower_index).to(values.dtype)
 
 
 def reconstruct_clip_mlp(
@@ -368,11 +400,11 @@ def _aph_downstream_loss(
     if encoder == "image":
         sample_count = residual.shape[1]
 
-        def loss(mlp_output):
-            weighted_loss = mlp_output.new_zeros(())
-            for start in range(0, sample_count, batch_size):
-                end = min(start + batch_size, sample_count)
-                replacement = mlp_output[:, start:end].to(dtype=residual.dtype)
+        def chunk_loss_for(start, end):
+            def chunk_loss(chunk_output):
+                # Same per-batch term (n_b / N) * KL_b as the full loss below; it depends
+                # only on samples [start, end), so its gradient can be taken independently.
+                replacement = chunk_output.to(dtype=residual.dtype)
                 predicted_images = _continue_image_from_mlp(
                     model, block_index, residual[:, start:end], replacement
                 )
@@ -382,8 +414,23 @@ def _aph_downstream_loss(
                     target_probabilities[start:end],
                     reduction="batchmean",
                 )
-                weighted_loss = weighted_loss + batch_loss * (end - start)
-            return weighted_loss / sample_count
+                return batch_loss * (end - start) / sample_count
+            return chunk_loss
+
+        chunks = [
+            (start, min(start + batch_size, sample_count),
+             chunk_loss_for(start, min(start + batch_size, sample_count)))
+            for start in range(0, sample_count, batch_size)
+        ]
+
+        def loss(mlp_output):
+            weighted_loss = mlp_output.new_zeros(())
+            for start, end, chunk_loss in chunks:
+                weighted_loss = weighted_loss + chunk_loss(mlp_output[:, start:end])
+            return weighted_loss
+
+        # estimate_aph_weights uses these to backpropagate one batch graph at a time.
+        loss.chunks = chunks
     else:
         def loss(mlp_output):
             replacement = mlp_output.to(dtype=residual.dtype)
