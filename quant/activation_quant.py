@@ -504,6 +504,64 @@ class MinMaxActivationObserver(nn.Module):
         return AffineActivationQuantizer(self.bits, scale, zero_point)
 
 
+def _activation_tensor_summary(values):
+    values = values.detach()
+    if not values.numel():
+        return "empty"
+    finite = values[torch.isfinite(values)]
+    finite_min = finite.amin().item() if finite.numel() else None
+    finite_max = finite.amax().item() if finite.numel() else None
+    return (
+        f"min={values.amin().item()}, max={values.amax().item()}, "
+        f"finite_min={finite_min}, finite_max={finite_max}, "
+        f"nan_count={torch.isnan(values).sum().item()}, "
+        f"inf_count={torch.isinf(values).sum().item()}, "
+        f"zero_count={(values == 0).sum().item()}, "
+        f"negative_count={(values < 0).sum().item()}"
+    )
+
+
+@torch.no_grad()
+def check_activation_quantizer_state(
+    named_quantizers, *, phase, iteration=None, check_gradients=False,
+):
+    """Diagnose invalid scales without changing the released optimization rule.
+
+    FIMA-Q and LS-ViT clamp calibration candidates, not learned scales:
+    https://github.com/ShiheWang/FIMA-Q/blob/64c4b00a368d7cbbea635cb26bc7f3ab56fb1b26/utils/block_recon.py
+    https://github.com/hhh7748/LS-ViT/blob/a51a2f201c526fcab6b0bcde6b674b8b5001af59/utils/block_recon.py
+    """
+    named_quantizers = tuple(named_quantizers)
+    if not named_quantizers:
+        return
+    scales = torch.cat([quantizer.scale.detach().reshape(-1) for _, quantizer in named_quantizers])
+    valid = torch.isfinite(scales) & (scales > 0)
+    gradients = [
+        quantizer.scale.grad.detach().reshape(-1)
+        for _, quantizer in named_quantizers if quantizer.scale.grad is not None
+    ] if check_gradients else []
+    valid_checks = [valid.all()]
+    if gradients:
+        valid_checks.append(torch.isfinite(torch.cat(gradients)).all())
+    if torch.stack(valid_checks).all().item():
+        return
+    for name, quantizer in named_quantizers:
+        scale = quantizer.scale.detach()
+        gradient = quantizer.scale.grad
+        invalid_scale = not (torch.isfinite(scale) & (scale > 0)).all().item()
+        invalid_gradient = (
+            check_gradients and gradient is not None
+            and not torch.isfinite(gradient).all().item()
+        )
+        if invalid_scale or invalid_gradient:
+            gradient_summary = "None" if gradient is None else _activation_tensor_summary(gradient)
+            raise ValueError(
+                f"{name} has an invalid activation {'scale' if invalid_scale else 'scale gradient'} "
+                f"(phase={phase}, iteration={iteration}; "
+                f"scale: {_activation_tensor_summary(scale)}; gradient: {gradient_summary})"
+            )
+
+
 class AffineActivationQuantizer(nn.Module):
     """Apply a calibrated unsigned integer grid and dequantize back to float."""
 
@@ -529,7 +587,10 @@ class AffineActivationQuantizer(nn.Module):
         scale = scale.detach().float()
         zero_point = zero_point.detach().float()
         if not torch.isfinite(scale).all().item() or (scale <= 0).any().item():
-            raise ValueError("scale must be finite and strictly positive")
+            raise ValueError(
+                "Activation scale must be finite and strictly positive "
+                f"(phase=initialization; {_activation_tensor_summary(scale)})"
+            )
         if not torch.isfinite(zero_point).all().item():
             raise ValueError("zero_point must be finite")
         try:
@@ -1099,6 +1160,11 @@ def prepare_clip_quantization(model, image_batches, tokens, weight_bits, activat
     calibrate_clip_attention_matmuls(
         model, image_batches, tokens, activation_bits, token_wise=token_wise
     )
+    check_activation_quantizer_state(
+        ((name, module) for name, module in model.named_modules()
+         if isinstance(module, AffineActivationQuantizer)),
+        phase="post_calibration",
+    )
     for module in model.modules():
         if isinstance(module, AffineActivationQuantizer):
             module.enabled = False
@@ -1171,6 +1237,12 @@ def reconstruct_clip_projection(
     activation.enabled = True
     activation.qdrop_enabled = True
     activation.scale.requires_grad_(True)
+    activation_name = (
+        "visual.projection_input_quantizer" if encoder == "image"
+        else "text_projection_input_quantizer"
+    )
+    named_activations = [(activation_name, activation)]
+    check_activation_quantizer_state(named_activations, phase="projection_initialization")
     weight_optimizer = torch.optim.Adam([rounder.alpha], lr=learning_rate)
     activation_optimizer = torch.optim.Adam([activation.scale], lr=4e-5)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
@@ -1214,12 +1286,22 @@ def reconstruct_clip_projection(
             rounding = rounder.rounding()
             loss = loss + regularization * (1 - (2 * rounding - 1).abs().pow(beta)).sum()
         if not torch.isfinite(loss).item():
-            raise ValueError("Projection reconstruction loss is non-finite")
+            raise ValueError(
+                f"{activation_name}: projection reconstruction loss is non-finite "
+                f"(phase=projection_loss, iteration={step + 1})"
+            )
         weight_optimizer.zero_grad(set_to_none=True)
         activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        check_activation_quantizer_state(
+            named_activations, phase="projection_backward", iteration=step + 1,
+            check_gradients=True,
+        )
         weight_optimizer.step()
         activation_optimizer.step()
+        check_activation_quantizer_state(
+            named_activations, phase="projection_optimizer_step", iteration=step + 1,
+        )
         scheduler.step()
     activation.qdrop_enabled = False
     with torch.no_grad():
@@ -1274,8 +1356,7 @@ def verify_clip_activation_quantization(model, activation_bits):
             raise ValueError(f"{name} has no calibrated activation quantizer")
         if quantizer.bits != expected_bits or quantizer.qdrop_enabled or not quantizer.enabled:
             raise ValueError(f"{name} has an unexpected bit width or inference mode")
-        if not torch.isfinite(quantizer.scale).all().item() or (quantizer.scale <= 0).any().item():
-            raise ValueError(f"{name} has an invalid activation scale")
+        check_activation_quantizer_state([(name, quantizer)], phase="inference_verification")
         if not torch.isfinite(quantizer.zero_point).all().item():
             raise ValueError(f"{name} has an invalid activation zero point")
         inventory[name] = quantizer.bits

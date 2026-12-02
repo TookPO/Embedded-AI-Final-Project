@@ -1,4 +1,16 @@
-"""Colab integration smoke: python3 -m tools.smoke_w3a3_combinations."""
+"""Colab-only integration smoke and activation-scale diagnostics.
+
+Match the failed full run's 20,000 reconstruction iterations, without pruning
+or 90,000-image inference (test images are hashed for the same overlap exclusion):
+
+cd /content && python3 -m tools.smoke_w3a3_combinations \\
+    --quant-only FIMA-Q LS-ViT --iterations 20000 \\
+    --calibration-samples 128 --optimization-samples 1024 --test-per-class 9000 \\
+    --batch-size 16 --calibration-batch-size 16 --fima-rank 5
+
+The default two-iteration smoke, or 2,000 iterations, may not reproduce this
+20,000-iteration failure. The quant-only methods run independently, even on failure.
+"""
 
 import argparse
 import gc
@@ -37,7 +49,10 @@ ORDERS = ("quant_then_pruning",)
 SEED = 42
 
 
-def prepare_data(root, preprocess):
+def prepare_data(
+    root, preprocess, *, calibration_samples=20, optimization_samples=40,
+    test_per_class=2, calibration_batch_size=2,
+):
     valid_root, test_root = root / "valid", root / "test"
     if not valid_root.is_dir() or not test_root.is_dir():
         raise FileNotFoundError(
@@ -48,15 +63,15 @@ def prepare_data(root, preprocess):
     if tuple(valid.classes) != runner.CIFAR10_CLASSES or tuple(test.classes) != runner.CIFAR10_CLASSES:
         raise ValueError("CINIC-10 valid and test class names do not match the runner")
     transform = str(preprocess)
-    eval_indices = runner._class_balanced_indices(test, 2, SEED + 100_000)
+    eval_indices = runner._class_balanced_indices(test, test_per_class, SEED + 100_000)
     evaluation_id, evaluation_manifest = runner._subset_identity(
-        test, eval_indices, "test", 2, SEED + 100_000, transform
+        test, eval_indices, "test", test_per_class, SEED + 100_000, transform
     )
     hashes = {sample["sha256"] for sample in evaluation_manifest["samples"]}
     subsets = {}
-    for name, count in (("calibration", 20), ("optimization", 40)):
+    for name, count in (("calibration", calibration_samples), ("optimization", optimization_samples)):
         images, identity, manifest, audit = runner._prepare_balanced_valid_subset(
-            valid, count, SEED, transform, hashes, evaluation_id, 2, 0
+            valid, count, SEED, transform, hashes, evaluation_id, calibration_batch_size, 0
         )
         subsets[name] = (images, identity, manifest)
         print(f"{name}: {count} valid images; {audit['initial_overlapping_sample_count']} test overlaps replaced")
@@ -138,6 +153,20 @@ def main():
     parser.add_argument("--cache-root", type=Path, default=Path("/content/smoke_cache"))
     parser.add_argument("--project-root", type=Path, default=Path("/content"))
     parser.add_argument(
+        "--quant-only", nargs="+", choices=("APHQ-ViT", "FIMA-Q", "LS-ViT"),
+        help="Diagnose only these quantizers; skip RTN, pruning and dataset-wide metrics",
+    )
+    parser.add_argument("--iterations", type=int, default=2)
+    parser.add_argument("--calibration-samples", type=int, default=20)
+    parser.add_argument("--optimization-samples", type=int, default=40)
+    parser.add_argument(
+        "--test-per-class", type=int, default=2,
+        help="Test images per class used for byte-overlap exclusion; full run uses 9000",
+    )
+    parser.add_argument("--batch-size", type=int, default=2, help="Reconstruction minibatch size")
+    parser.add_argument("--calibration-batch-size", type=int, default=2)
+    parser.add_argument("--fima-rank", type=int, default=1)
+    parser.add_argument(
         "--main-quant", choices=("APHQ-ViT", "FIMA-Q", "LS-ViT"),
         help="Also persist and verify the selected quant-only model artifact",
     )
@@ -149,6 +178,14 @@ def main():
         help="Run RTN or one combination, e.g. quant_then_pruning/SnapViT/FIMA-Q",
     )
     args = parser.parse_args()
+    if args.quant_only and (args.only or args.main_quant):
+        parser.error("--quant-only cannot be combined with --only or --main-quant")
+    for name in (
+        "iterations", "calibration_samples", "optimization_samples", "test_per_class",
+        "batch_size", "calibration_batch_size", "fima_rank",
+    ):
+        if getattr(args, name) < 1:
+            parser.error(f"--{name.replace('_', '-')} must be positive")
     if args.main_quant and args.only is not None:
         selected_quant = args.only.rsplit("/", 1)[-1]
         if args.only == "RTN" or selected_quant != args.main_quant:
@@ -170,10 +207,27 @@ def main():
     baseline, fingerprint, preprocess = runner._load_or_create_base(
         run_root, "ViT-B/32", device, code, runtime
     )
-    calibration, optimization, tokens, loader, subset = prepare_data(args.data_root, preprocess)
+    calibration, optimization, tokens, loader, subset = prepare_data(
+        args.data_root, preprocess, calibration_samples=args.calibration_samples,
+        optimization_samples=args.optimization_samples, test_per_class=args.test_per_class,
+        calibration_batch_size=args.calibration_batch_size,
+    )
     probe_images = next(iter(loader))[0].to(device)
     device_tokens = tokens.to(device)
     options = config()
+    options.update({
+        "quant_iterations": args.iterations, "method_batch_size": args.batch_size,
+        "fima_rank": args.fima_rank, "calibration_batch_size": args.calibration_batch_size,
+        "smoke_sample_counts": {
+            "calibration": args.calibration_samples, "optimization": args.optimization_samples,
+            "test": args.test_per_class * len(runner.CIFAR10_CLASSES),
+        },
+        "quant_only": args.quant_only,
+    })
+    for method_options in options["quantization_options"].values():
+        method_options["iterations"] = args.iterations
+    for method_options in options["pruning_options"].values():
+        method_options["method_batch_size"] = args.batch_size
     options["main_quant_method"] = args.main_quant
     options["runtime_fingerprint"] = runtime
     common = {
@@ -189,6 +243,11 @@ def main():
     records = []
     shared_quantization_hashes = {}
     main_quant_artifacts = {}
+    print(
+        f"Reconstruction: {args.iterations} iterations, batch={args.batch_size}, "
+        f"FIMA rank={args.fima_rank}; test overlap check={args.test_per_class}/class",
+        flush=True,
+    )
 
     def run_case(name, operation, success_status="PASS"):
         start = time.perf_counter()
@@ -234,8 +293,22 @@ def main():
         check_result_json(result_path)
         return "W3A3, finite logits and cache round-trip"
 
-    if args.only is None or args.only == "RTN":
+    if not args.quant_only and (args.only is None or args.only == "RTN"):
         run_case("RTN", baseline_case)
+
+    def quantizer_case(quant):
+        runner._seed_everything(SEED)
+        model = runner._run_quantizer(
+            quant, baseline, calibration, optimization, tokens, options,
+        ).eval()
+        before = check_model(model, probe_images, device_tokens)
+        path = run_root / f"quant-only-{quant}.pt"
+        runner._save_payload(path, {"model": model})
+        del model
+        loaded = runner._load_payload(path, device)["model"].to(device).eval()
+        after = check_model(loaded, probe_images, device_tokens)
+        torch.testing.assert_close(after, before, rtol=1e-5, atol=1e-6)
+        return "quantization only: W3A3, finite logits and cache round-trip; no pruning"
 
     def combination_case(order, prune, quant):
         before_save = {}
@@ -330,7 +403,9 @@ def main():
                 raise AssertionError("CORP requantization is not recorded")
         return "W3A3, finite logits and cache round-trip"
 
-    for order in ORDERS:
+    for quant in args.quant_only or ():
+        run_case(f"quant-only / {quant}", lambda quant=quant: quantizer_case(quant))
+    for order in (() if args.quant_only else ORDERS):
         for prune, quant in PAIRS:
             if args.only is not None and args.only != f"{order}/{prune}/{quant}":
                 continue
@@ -340,6 +415,12 @@ def main():
     summary = run_root / "smoke-summary.json"
     runner._atomic_json(summary, {
         "configuration": options,
+        "subset_ids": {
+            "calibration": subset["calibration_id"],
+            "optimization": subset["optimization_id"],
+            "evaluation_overlap": subset["evaluation_id"],
+        },
+        "code_fingerprint": code,
         "main_quant_artifacts": main_quant_artifacts,
         "cases": records,
     })

@@ -14,6 +14,7 @@ from quant.activation_quant import (
     AffineActivationQuantizer,
     LearnedWeightQuantizer,
     WeightQuantizationGrid,
+    check_activation_quantizer_state,
     prepare_clip_quantization,
     reconstruct_clip_projection,
     temporary_reference_image_encoder,
@@ -258,10 +259,12 @@ def _reconstruct_block(
         ).to(device)
         for name, weight in weight_map.items()
     }
-    activation_quantizers = [
-        module for module in block.modules()
+    named_activations = [
+        (f"{block_name}.{name}", module) for name, module in block.named_modules()
         if isinstance(module, AffineActivationQuantizer)
     ]
+    activation_quantizers = [module for _, module in named_activations]
+    check_activation_quantizer_state(named_activations, phase="LS-ViT/reconstruction_initialization")
     for quantizer in activation_quantizers:
         quantizer.scale.requires_grad_(True)
         quantizer.enabled = True
@@ -329,14 +332,24 @@ def _reconstruct_block(
             loss = loss + regularization_weight * rounding_loss
 
         if not torch.isfinite(loss).item():
-            raise ValueError("Non-finite LS-ViT reconstruction loss")
+            raise ValueError(
+                f"{block_name}: non-finite LS-ViT reconstruction loss "
+                f"(phase=LS-ViT/reconstruction_loss, iteration={step + 1})"
+            )
         optimizer.zero_grad(set_to_none=True)
         if activation_optimizer is not None:
             activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        check_activation_quantizer_state(
+            named_activations, phase="LS-ViT/backward", iteration=step + 1,
+            check_gradients=True,
+        )
         optimizer.step()
         if activation_optimizer is not None:
             activation_optimizer.step()
+            check_activation_quantizer_state(
+                named_activations, phase="LS-ViT/activation_optimizer_step", iteration=step + 1,
+            )
             activation_scheduler.step()
 
     for quantizer in activation_quantizers:

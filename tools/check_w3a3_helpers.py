@@ -18,6 +18,7 @@ from quant.activation_quant import (
     CLIPQuantizedAttention,
     LearnedWeightQuantizer,
     WeightQuantizationGrid,
+    check_activation_quantizer_state,
     reparameterize_layernorm_linear,
     reconstruct_clip_projection,
     search_linear_quantization_parameters,
@@ -66,6 +67,53 @@ def check_attention(device):
             expected = source(values, values, values, need_weights=False, attn_mask=mask)[0]
             actual = wrapped(values, values, values, need_weights=False, attn_mask=mask)[0]
             torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+
+
+def check_activation_diagnostics(device):
+    quantizer = AffineActivationQuantizer(
+        3, torch.tensor(1e-6, device=device), torch.tensor(0.0, device=device),
+        learn_scale=True,
+    )
+    named = [("visual.transformer.resblocks.0.attn.probability_quantizer", quantizer)]
+    original = quantizer.scale.detach().clone()
+    check_activation_quantizer_state(named, phase="post_calibration")
+    torch.testing.assert_close(quantizer.scale, original, rtol=0, atol=0)
+    optimizer = torch.optim.Adam([quantizer.scale], lr=4e-5)
+    quantizer.scale.sum().backward()
+    check_activation_quantizer_state(named, phase="backward", iteration=1, check_gradients=True)
+    optimizer.step()
+    try:
+        check_activation_quantizer_state(named, phase="activation_optimizer_step", iteration=1)
+    except ValueError as error:
+        message = str(error)
+        assert named[0][0] in message and "iteration=1" in message
+        assert "phase=activation_optimizer_step" in message and "negative_count=1" in message
+        assert "nan_count=0" in message and "min=" in message and "max=" in message
+    else:
+        raise AssertionError("A scale crossing zero in Adam was not diagnosed")
+    assert quantizer.scale.item() < 0
+    for invalid in (0.0, float("nan"), float("inf")):
+        with torch.no_grad():
+            quantizer.scale.fill_(invalid)
+        try:
+            check_activation_quantizer_state(named, phase="inference_verification")
+        except ValueError as error:
+            assert "scale:" in str(error) and "nan_count=" in str(error)
+        else:
+            raise AssertionError(f"Invalid scale {invalid} was not diagnosed")
+    with torch.no_grad():
+        quantizer.scale.copy_(original)
+    quantizer.scale.grad = torch.full_like(quantizer.scale, float("nan"))
+    try:
+        check_activation_quantizer_state(
+            named, phase="backward", iteration=7, check_gradients=True,
+        )
+    except ValueError as error:
+        assert "scale gradient" in str(error) and "iteration=7" in str(error)
+        assert "gradient:" in str(error)
+    else:
+        raise AssertionError("A non-finite scale gradient was not diagnosed")
+    torch.testing.assert_close(quantizer.scale, original, rtol=0, atol=0)
 
 
 def check_grid_and_pruning(device):
@@ -235,6 +283,7 @@ def main():
     torch.manual_seed(42)
     check_runner_quantizer_dispatch()
     check_attention(device)
+    check_activation_diagnostics(device)
     check_grid_and_pruning(device)
     check_calibration(device)
     check_reparameterization(device)
