@@ -7,6 +7,25 @@ import torch
 from torch import nn
 
 from clip.model import CLIP, Transformer, VisionTransformer
+from quant.activation_quant import ActivationQuantizedLinear, WeightQuantizationGrid
+
+
+def _preserve_quantized_linear(source, narrowed, output_index=None):
+    if isinstance(source, ActivationQuantizedLinear):
+        narrowed = ActivationQuantizedLinear(
+            narrowed, copy.deepcopy(source.input_quantizer),
+            sequence_first=source.sequence_first,
+        )
+    grid = getattr(source, "weight_quantization_grid", None)
+    if grid is not None:
+        if not isinstance(grid, WeightQuantizationGrid):
+            raise TypeError("Unsupported weight quantization grid")
+        scale, zero_point = grid.scale, grid.zero_point
+        if output_index is not None:
+            scale = scale.index_select(0, output_index)
+            zero_point = zero_point.index_select(0, output_index)
+        narrowed.weight_quantization_grid = WeightQuantizationGrid(grid.bits, scale, zero_point)
+    return narrowed
 
 
 def _narrow_linear_output(layer, indices):
@@ -26,7 +45,7 @@ def _narrow_linear_output(layer, indices):
     if layer.bias is not None:
         narrowed.bias.requires_grad_(layer.bias.requires_grad)
     narrowed.train(layer.training)
-    return narrowed
+    return _preserve_quantized_linear(layer, narrowed, output_index=index)
 
 
 def _narrow_linear_input(layer, indices):
@@ -46,7 +65,7 @@ def _narrow_linear_input(layer, indices):
     if layer.bias is not None:
         narrowed.bias.requires_grad_(layer.bias.requires_grad)
     narrowed.train(layer.training)
-    return narrowed
+    return _preserve_quantized_linear(layer, narrowed)
 
 
 def _prune_transformer(transformer, pruning_ratio, encoder_name):

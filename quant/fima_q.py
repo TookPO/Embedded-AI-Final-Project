@@ -10,34 +10,19 @@ except ImportError:
     from torch.nn.utils.stateless import functional_call
 
 from clip.model import CLIP, ResidualAttentionBlock, Transformer, VisionTransformer
+from quant.activation_quant import (
+    AffineActivationQuantizer,
+    LearnedWeightQuantizer,
+    WeightQuantizationGrid,
+    prepare_clip_quantization,
+    reconstruct_clip_projection,
+    temporary_reference_image_encoder,
+    verify_clip_activation_quantization,
+    verify_clip_weight_quantization,
+)
 
 
-class _FIMAQuantizer(nn.Module):
-    def __init__(self, weight, weight_bits):
-        super().__init__()
-        if weight.ndim != 2 or not weight.numel() or not weight.is_floating_point():
-            raise ValueError("Expected a non-empty floating-point linear weight")
-        if not torch.isfinite(weight).all().item():
-            raise ValueError("Weights must contain only finite values")
-        dtype = torch.float64 if weight.dtype == torch.float64 else torch.float32
-        values = weight.detach().to(dtype=dtype)
-        self.qmax = (1 << (weight_bits - 1)) - 1
-        maxima = values.abs().amax(dim=1, keepdim=True)
-        maxima = torch.where(maxima == 0, torch.ones_like(maxima), maxima)
-        normalized = (values / maxima * self.qmax).clamp(-self.qmax, self.qmax)
-        self.register_buffer("maxima", maxima)
-        self.register_buffer("floor", normalized.floor())
-        fraction = normalized - self.floor
-        probability = ((fraction + 0.1) / 1.2).clamp(1e-6, 1 - 1e-6)
-        self.alpha = nn.Parameter(torch.logit(probability))
-
-    def rounding(self):
-        return (torch.sigmoid(self.alpha) * 1.2 - 0.1).clamp(0, 1)
-
-    def forward(self, hard=False):
-        rounding = (self.alpha >= 0).to(self.alpha.dtype) if hard else self.rounding()
-        integer = (self.floor + rounding).clamp(-self.qmax, self.qmax)
-        return integer / self.qmax * self.maxima
+_FIMAQuantizer = LearnedWeightQuantizer
 
 
 def _dplr_fim_components(
@@ -49,7 +34,7 @@ def _dplr_fim_components(
     damping=1e-6,
     eps=1e-8,
 ):
-    # Use paper Eqs. 14 and 18-21; official code instead uses A B Aᵀ and |g|-weighted diagonal loss.
+    # Legacy paper-equation variant; the released loss is implemented below.
     if prediction.shape != target.shape or prediction.ndim < 2:
         raise ValueError("Prediction and target must have matching [samples, ...] shapes")
     if reference_deltas.ndim != 2 or reference_gradients.shape != reference_deltas.shape:
@@ -109,6 +94,32 @@ def dplr_fim_loss(
     return rank_weight * rank_loss + (1 - rank_weight) * diagonal_loss
 
 
+def _official_dplr_fim_components(prediction, target, reference_deltas, reference_gradients, *, damping=0.0):
+    """Compute the released FIMA-Q DPLR and diagonal reconstruction terms."""
+    if prediction.shape != target.shape or prediction.ndim < 2:
+        raise ValueError("Prediction and target must have matching [samples, ...] shapes")
+    if reference_deltas.ndim != 2 or reference_gradients.shape != reference_deltas.shape:
+        raise ValueError("Reference deltas and gradients must be matching [rank, features] matrices")
+    errors = (prediction - target).abs().reshape(prediction.shape[0], -1).float()
+    deltas = reference_deltas.to(errors)
+    gradients = reference_gradients.to(errors).abs()
+    if errors.shape[1] != deltas.shape[1] or deltas.shape[0] == 0:
+        raise ValueError("Fisher basis dimensions do not match the block output")
+    if not all(torch.isfinite(value).all().item() for value in (errors, deltas, gradients)):
+        raise ValueError("FIMA-Q inputs must be finite")
+    # Released implementation: A = |prediction-target| @ |grad|^T, B = delta @ delta^T.
+    gram = deltas @ deltas.transpose(0, 1)
+    if damping:
+        gram = gram + damping * torch.eye(gram.shape[0], dtype=gram.dtype, device=gram.device)
+    inverse = torch.linalg.inv(gram)
+    projection = errors @ gradients.transpose(0, 1)
+    low_rank = ((projection @ inverse) * projection).sum(dim=-1).mean()
+    diagonal = (errors.square() * gradients.mean(dim=0)).mean()
+    if not torch.isfinite(low_rank).item() or not torch.isfinite(diagonal).item():
+        raise ValueError("FIMA-Q released reconstruction loss is non-finite")
+    return low_rank, diagonal
+
+
 def _batches(data, name):
     if isinstance(data, torch.Tensor):
         batches = (data,)
@@ -146,7 +157,7 @@ def _clip_blocks(transformer, prefix):
     return blocks
 
 
-def _capture_block_inputs(model, encoder, image_batches, tokens, block):
+def _capture_block_inputs(model, encoder, image_batches, tokens, block, sample_dim=1):
     captured = []
 
     def hook(_module, inputs):
@@ -164,16 +175,18 @@ def _capture_block_inputs(model, encoder, image_batches, tokens, block):
         handle.remove()
     if not captured:
         raise ValueError("No validation activations captured for the selected CLIP block")
-    return torch.cat(captured, dim=1)
+    return torch.cat(captured, dim=sample_dim)
 
 
-def _block_targets(block, inputs, device, batch_size):
+def _block_targets(block, inputs, device, batch_size, sample_dim=1):
     outputs = []
     with torch.no_grad():
-        for start in range(0, inputs.shape[1], batch_size):
-            x = inputs[:, start:start + batch_size].to(device)
+        for start in range(0, inputs.shape[sample_dim], batch_size):
+            x = inputs.narrow(
+                sample_dim, start, min(batch_size, inputs.shape[sample_dim] - start)
+            ).to(device)
             outputs.append(block(x).detach().cpu())
-    return torch.cat(outputs, dim=1)
+    return torch.cat(outputs, dim=sample_dim)
 
 
 def _select_image(image_batches, index):
@@ -212,70 +225,66 @@ def _fisher_basis_sample(
     tokens,
     block_name,
     block,
-    inputs,
     targets,
     quantizers,
-    basis_index,
     basis_batch_size,
     temperature,
+    sample_dim=1,
 ):
     device = next(model.parameters()).device
-    sample_count = inputs.shape[1] if inputs is not None else targets.shape[1]
-    start = basis_index * basis_batch_size % sample_count
-    count = min(basis_batch_size, sample_count - start)
-    if encoder == "image":
+    image_count = sum(batch.shape[0] for batch in image_batches)
+    delta_sum = None
+    gradient_sum = None
+    for start in range(0, image_count, basis_batch_size):
+        count = min(basis_batch_size, image_count - start)
         image = _select_image_batch(image_batches, start, count).to(device)
-        target_block_output = targets[:, start:start + count].to(device)
-        class_slice = slice(None)
-    else:
-        image_count = sum(x.shape[0] for x in image_batches)
-        image_start = basis_index * basis_batch_size % image_count
-        image_size = min(basis_batch_size, image_count - image_start)
-        image = _select_image_batch(image_batches, image_start, image_size).to(device)
-        target_block_output = targets[:, start:start + count].to(device)
-        class_slice = slice(start, start + count)
-
-    with torch.no_grad():
-        teacher_logits = teacher(image, tokens)[0]
-        target_probability = F.softmax(teacher_logits / temperature, dim=-1)
-
-    output_holder = []
-
-    def capture_output(_module, _inputs, output):
-        output.retain_grad()
-        output_holder.append(output)
-
-    handle = block.register_forward_hook(capture_output)
-    try:
-        model.zero_grad(set_to_none=True)
-        overrides = _quantized_parameters(
-            block_name,
-            quantizers,
-            hard=True,
-            dtype_by_name={name: parameter.dtype for name, parameter in block.named_parameters()},
+        target_block_output = (
+            targets.narrow(sample_dim, start, count).to(device)
+            if encoder == "image" else targets.to(device)
         )
-        logits = functional_call(model, overrides, (image, tokens))[0]
-        loss = F.kl_div(
-            F.log_softmax(logits / temperature, dim=-1),
-            target_probability,
-            reduction="batchmean",
-        )
-        loss.backward()
-        if len(output_holder) != 1 or output_holder[0].grad is None:
-            raise RuntimeError("Could not capture the block-output KL gradient")
-        output = output_holder[0].detach()
-        gradient = output_holder[0].grad.detach()
-    finally:
-        handle.remove()
-        model.zero_grad(set_to_none=True)
+        with torch.no_grad():
+            teacher_logits = teacher(image, tokens)[0]
+            target_probability = F.softmax(teacher_logits / temperature, dim=-1)
+        output_holder = []
 
-    if encoder == "text":
-        output = output[:, class_slice]
-        gradient = gradient[:, class_slice]
-    delta = (output - target_block_output).movedim(1, 0).reshape(count, -1)
-    gradient = gradient.movedim(1, 0).reshape(count, -1)
-    # Paper equations use signed bases; the released code averages absolute values.
-    return delta.mean(dim=0).cpu(), gradient.mean(dim=0).cpu()
+        def capture_output(_module, _inputs, output):
+            output.retain_grad()
+            output_holder.append(output)
+
+        handle = block.register_forward_hook(capture_output)
+        try:
+            model.zero_grad(set_to_none=True)
+            overrides = _quantized_parameters(
+                block_name,
+                quantizers,
+                hard=False,
+                dtype_by_name={name: parameter.dtype for name, parameter in block.named_parameters()},
+            )
+            logits = functional_call(model, overrides, (image, tokens))[0]
+            loss = F.kl_div(
+                F.log_softmax(logits / temperature, dim=-1),
+                target_probability,
+                reduction="batchmean",
+            )
+            loss.backward()
+            if len(output_holder) != 1 or output_holder[0].grad is None:
+                raise RuntimeError("Could not capture the block-output KL gradient")
+            output = output_holder[0].detach()
+            gradient = output_holder[0].grad.detach()
+            output_count = output.shape[sample_dim]
+            delta = (output - target_block_output).abs().movedim(sample_dim, 0).reshape(output_count, -1)
+            gradient = gradient.abs().movedim(sample_dim, 0).reshape(output_count, -1)
+            factor = 1 if encoder == "image" else count / output_count
+            batch_delta = delta.sum(dim=0).cpu() * factor
+            batch_gradient = gradient.sum(dim=0).cpu() * factor
+            delta_sum = batch_delta if delta_sum is None else delta_sum + batch_delta
+            gradient_sum = batch_gradient if gradient_sum is None else gradient_sum + batch_gradient
+        finally:
+            handle.remove()
+            model.zero_grad(set_to_none=True)
+    if delta_sum is None or gradient_sum is None:
+        raise ValueError("At least one optimization image is required")
+    return delta_sum / image_count, gradient_sum / image_count
 
 
 def _reconstruct_block(
@@ -301,22 +310,45 @@ def _reconstruct_block(
     rank_weight,
     temperature,
     damping,
+    weight_grids,
+    sample_dim=1,
 ):
     device = next(model.parameters()).device
-    inputs = _capture_block_inputs(model, encoder, image_batches, tokens, block)
-    targets = _block_targets(teacher.get_submodule(block_name), inputs, device, batch_size)
-    sample_count = inputs.shape[1]
-    basis_batch_size = max(1, min(batch_size, sample_count // rank))
-    basis_limit = min(rank, math.ceil(sample_count / basis_batch_size))
+    inputs = _capture_block_inputs(model, encoder, image_batches, tokens, block, sample_dim)
+    teacher_block = teacher.get_submodule(block_name)
+    teacher_inputs = _capture_block_inputs(teacher, encoder, image_batches, tokens, teacher_block, sample_dim)
+    targets = _block_targets(teacher_block, teacher_inputs, device, batch_size, sample_dim)
+    sample_count = inputs.shape[sample_dim]
+    basis_batch_size = batch_size
+    basis_limit = rank
     if basis_limit < 1:
         raise ValueError("At least one validation calibration sample is required")
     quantizers = {
-        name: _FIMAQuantizer(weight, weight_bits).to(device)
+        name: _FIMAQuantizer(
+            weight, weight_bits,
+            None if weight_grids is None else weight_grids[block_name + "." + name],
+        ).to(device)
         for name, weight in weight_map.items()
     }
     optimizer = torch.optim.Adam(
         [parameter for quantizer in quantizers.values() for parameter in quantizer.parameters()],
         lr=learning_rate,
+    )
+    activation_quantizers = [
+        module for module in block.modules()
+        if isinstance(module, AffineActivationQuantizer)
+    ]
+    for quantizer in activation_quantizers:
+        quantizer.scale.requires_grad_(True)
+        quantizer.enabled = True
+        quantizer.qdrop_enabled = True
+    activation_optimizer = (
+        torch.optim.Adam([quantizer.scale for quantizer in activation_quantizers], lr=4e-5)
+        if activation_quantizers else None
+    )
+    activation_scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(activation_optimizer, T_max=iterations, eta_min=0.0)
+        if activation_optimizer is not None else None
     )
     dtype_by_name = {name: parameter.dtype for name, parameter in block.named_parameters()}
     basis_deltas, basis_gradients = [], []
@@ -324,38 +356,44 @@ def _reconstruct_block(
     initial_diagonal_loss = None
 
     for step in range(iterations):
+        updated_fisher = False
         if len(basis_deltas) < basis_limit and (
             step == 0 or step % fisher_update_interval == 0
         ):
             delta, gradient = _fisher_basis_sample(
                 model, teacher, encoder, image_batches, tokens, block_name, block,
-                inputs, targets, quantizers, len(basis_deltas), basis_batch_size, temperature,
+                targets, quantizers, basis_batch_size, temperature, sample_dim,
             )
             basis_deltas.append(delta)
             basis_gradients.append(gradient)
+            updated_fisher = True
 
         indices = torch.randperm(sample_count)[:min(batch_size, sample_count)]
-        x = inputs.index_select(1, indices).to(device)
-        target = targets.index_select(1, indices).to(device)
+        x = inputs.index_select(sample_dim, indices).to(device)
+        if activation_quantizers:
+            raw_x = teacher_inputs.index_select(sample_dim, indices).to(device)
+            x = torch.where(torch.rand_like(x) < 0.5, x, raw_x)
+        target = targets.index_select(sample_dim, indices).to(device)
         overrides = _quantized_parameters(block_name, quantizers, dtype_by_name=dtype_by_name)
         relative_overrides = {
             name[len(block_name) + 1:]: value for name, value in overrides.items()
         }
         prediction = functional_call(block, relative_overrides, (x,))
-        rank_loss, diagonal_loss = _dplr_fim_components(
-            prediction.movedim(1, 0),
-            target.movedim(1, 0),
+        rank_loss, diagonal_loss = _official_dplr_fim_components(
+            prediction.movedim(sample_dim, 0),
+            target.movedim(sample_dim, 0),
             torch.stack(basis_deltas).to(device),
             torch.stack(basis_gradients).to(device),
             damping=damping,
         )
-        if initial_rank_loss is None:
-            floor = torch.finfo(rank_loss.dtype).eps
-            initial_rank_loss = rank_loss.detach().clamp_min(floor)
-            initial_diagonal_loss = diagonal_loss.detach().clamp_min(floor)
-        # Normalize both terms by their first-step values, as in the released reconstruction code.
-        loss = rank_weight * rank_loss / initial_rank_loss
-        loss = loss + (1 - rank_weight) * diagonal_loss / initial_diagonal_loss
+        if initial_rank_loss is None or updated_fisher:
+            initial_rank_loss = rank_loss.detach()
+            initial_diagonal_loss = diagonal_loss.detach()
+            if initial_rank_loss.item() == 0 or initial_diagonal_loss.item() == 0:
+                raise ValueError("FIMA-Q Fisher normalization is zero")
+        # rank_weight=0.5 corresponds to the released defaults p1=p2=1.
+        loss = 2 * rank_weight * rank_loss / initial_rank_loss
+        loss = loss + 2 * (1 - rank_weight) * diagonal_loss / initial_diagonal_loss
 
         progress = step / max(iterations - 1, 1)
         if progress >= warmup_fraction:
@@ -372,9 +410,16 @@ def _reconstruct_block(
         if not torch.isfinite(loss).item():
             raise ValueError("Non-finite FIMA-Q reconstruction loss")
         optimizer.zero_grad(set_to_none=True)
+        if activation_optimizer is not None:
+            activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()
+        if activation_optimizer is not None:
+            activation_optimizer.step()
+            activation_scheduler.step()
 
+    for quantizer in activation_quantizers:
+        quantizer.qdrop_enabled = False
     with torch.no_grad():
         for name, quantizer in quantizers.items():
             parameter = dict(block.named_parameters())[name]
@@ -382,6 +427,14 @@ def _reconstruct_block(
             if not torch.isfinite(value).all().item():
                 raise ValueError("FIMA-Q weights overflow the original parameter dtype")
             parameter.copy_(value)
+            if weight_grids is not None:
+                parts = name.split(".")
+                owner = block.get_submodule(".".join(parts[:-1])) if len(parts) > 1 else block
+                grid_shape = (parameter.shape[0],) + (1,) * (parameter.ndim - 1)
+                setattr(owner, parts[-1] + "_quantization_grid", WeightQuantizationGrid(
+                    weight_bits, quantizer.scale.reshape(grid_shape),
+                    quantizer.zero_point.reshape(grid_shape),
+                ))
 
 
 def _quantize_encoder(
@@ -404,6 +457,7 @@ def _quantize_encoder(
     rank_weight,
     temperature,
     damping,
+    weight_grids,
 ):
     if encoder == "image":
         transformer = model.visual.transformer
@@ -434,6 +488,7 @@ def _quantize_encoder(
             rank_weight=rank_weight,
             temperature=temperature,
             damping=damping,
+            weight_grids=weight_grids,
         )
 
 
@@ -443,35 +498,47 @@ def quantize_fima_q(
     calibration_tokens,
     *,
     weight_bits=4,
+    activation_bits=None,
+    optimization_images=None,
     quantize_image=True,
     quantize_text=True,
     iterations=20000,
     batch_size=32,
-    learning_rate=4e-5,
+    learning_rate=1e-3,
     regularization_weight=0.01,
     beta_start=20.0,
     beta_end=2.0,
     warmup_fraction=0.2,
     rank=5,
-    fisher_update_interval=200,
+    fisher_update_interval=None,
     rank_weight=0.5,
     temperature=20.0,
-    damping=1e-6,
+    damping=0.0,
 ):
-    # Weight-only CLIP adaptation; patch/projection weights and activations remain full precision.
-    # Pass validation-split images and zero-shot class prompts; no dataset is loaded here.
+    # Optional W/A path uses validation-split calibration and optimization images.
     if not isinstance(model, CLIP) or not isinstance(model.visual, VisionTransformer):
         raise ValueError("Only non-JIT OpenAI CLIP ViT models are supported")
     if not isinstance(quantize_image, bool) or not isinstance(quantize_text, bool):
         raise ValueError("Encoder selection flags must be booleans")
     if isinstance(weight_bits, bool) or not isinstance(weight_bits, int) or not 2 <= weight_bits <= 16:
         raise ValueError("weight_bits must be an integer from 2 through 16")
+    if activation_bits is not None and (
+        isinstance(activation_bits, bool) or not isinstance(activation_bits, int)
+        or not 2 <= activation_bits <= 16
+    ):
+        raise ValueError("activation_bits must be None or an integer from 2 through 16")
+    if activation_bits is not None and not (quantize_image and quantize_text):
+        raise ValueError("W/A calibration requires both CLIP encoders")
     if isinstance(iterations, bool) or not isinstance(iterations, int) or iterations < 1:
         raise ValueError("iterations must be a positive integer")
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("batch_size must be a positive integer")
     if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
         raise ValueError("rank must be a positive integer")
+    if fisher_update_interval is None:
+        if iterations < rank:
+            raise ValueError("iterations must be at least rank for the official Fisher schedule")
+        fisher_update_interval = iterations // rank
     if (isinstance(fisher_update_interval, bool) or not isinstance(fisher_update_interval, int)
             or fisher_update_interval < 1):
         raise ValueError("fisher_update_interval must be a positive integer")
@@ -482,7 +549,7 @@ def quantize_fima_q(
         raise ValueError("Optimization settings must be finite numbers")
     if (learning_rate <= 0 or regularization_weight < 0 or beta_start <= 0 or beta_end <= 0
             or not 0 <= warmup_fraction < 1 or not 0 <= rank_weight <= 1
-            or temperature <= 0 or damping <= 0):
+            or temperature <= 0 or damping < 0):
         raise ValueError("Invalid FIMA-Q optimization settings")
     if not quantize_image and not quantize_text:
         return copy.deepcopy(model).eval()
@@ -499,7 +566,14 @@ def quantize_fima_q(
         raise ValueError("Invalid CLIP token shape or dtype")
     if (calibration_tokens < 0).any().item() or (calibration_tokens >= model.vocab_size).any().item():
         raise ValueError("Token IDs are outside the CLIP vocabulary")
-    sample_count = sum(batch.shape[0] for batch in image_batches)
+    optim_batches = _batches(
+        calibration_images if optimization_images is None else optimization_images,
+        "optimization_images",
+    )
+    for images in optim_batches:
+        if images.ndim != 4 or not images.is_floating_point() or not torch.isfinite(images).all().item():
+            raise ValueError("Optimization images must be finite floating-point NCHW tensors")
+    sample_count = sum(batch.shape[0] for batch in optim_batches)
     if quantize_image and rank > sample_count:
         raise ValueError("rank cannot exceed the number of validation calibration images")
     if quantize_text and rank > calibration_tokens.shape[0]:
@@ -508,8 +582,12 @@ def quantize_fima_q(
     teacher = copy.deepcopy(model).eval()
     result = copy.deepcopy(model).eval()
     device = next(result.parameters()).device
-    image_batches = tuple(batch.to(device=device) for batch in image_batches)
     tokens = calibration_tokens.to(device=device, dtype=torch.long)
+    weight_grids = None
+    if activation_bits is not None:
+        weight_grids = prepare_clip_quantization(
+            result, image_batches, tokens, weight_bits, activation_bits, token_wise=True
+        )
     options = dict(
         weight_bits=weight_bits,
         iterations=iterations,
@@ -524,27 +602,37 @@ def quantize_fima_q(
         rank_weight=rank_weight,
         temperature=temperature,
         damping=damping,
+        weight_grids=weight_grids,
     )
 
-    image_parameters = None
+    def projection(encoder):
+        name = "visual.proj" if encoder == "image" else "text_projection"
+        reconstruct_clip_projection(
+            result, teacher, encoder, optim_batches, tokens, weight_grids[name],
+            weight_bits=weight_bits, iterations=iterations, batch_size=batch_size,
+            learning_rate=learning_rate, regularization=regularization_weight,
+            beta_start=beta_start, beta_end=beta_end, warmup_fraction=warmup_fraction,
+        )
+
     if quantize_image:
-        _quantize_encoder(result, teacher, "image", image_batches, tokens, **options)
-        image_parameters = {
-            name: parameter.detach().cpu().clone()
-            for name, parameter in result.named_parameters()
-            if name.startswith("visual.")
-        }
+        if weight_grids is not None:
+            _reconstruct_block(
+                result, teacher, "image", optim_batches, tokens, "visual.conv1",
+                result.visual.conv1, {"weight": result.visual.conv1.weight},
+                sample_dim=0, **options,
+            )
+        _quantize_encoder(result, teacher, "image", optim_batches, tokens, **options)
+        if weight_grids is not None:
+            projection("image")
     if quantize_text:
-        if image_parameters is not None:
-            teacher_parameters = dict(teacher.named_parameters())
-            with torch.no_grad():
-                for name, parameter in result.named_parameters():
-                    if name.startswith("visual."):
-                        parameter.copy_(teacher_parameters[name])
-        _quantize_encoder(result, teacher, "text", image_batches, tokens, **options)
-        if image_parameters is not None:
-            with torch.no_grad():
-                for name, parameter in result.named_parameters():
-                    if name in image_parameters:
-                        parameter.copy_(image_parameters[name].to(device=parameter.device))
+        if quantize_image:
+            with temporary_reference_image_encoder(result, teacher):
+                _quantize_encoder(result, teacher, "text", optim_batches, tokens, **options)
+                if weight_grids is not None:
+                    projection("text")
+        else:
+            _quantize_encoder(result, teacher, "text", optim_batches, tokens, **options)
+    if weight_grids is not None:
+        verify_clip_activation_quantization(result, activation_bits)
+        verify_clip_weight_quantization(result, weight_bits)
     return result

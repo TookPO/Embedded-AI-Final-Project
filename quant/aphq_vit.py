@@ -5,6 +5,22 @@ from typing import Callable
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+try:
+    from torch.func import functional_call
+except ImportError:
+    from torch.nn.utils.stateless import functional_call
+
+from quant.activation_quant import (
+    AffineActivationQuantizer,
+    LearnedWeightQuantizer,
+    WeightQuantizationGrid,
+    prepare_clip_quantization,
+    reconstruct_clip_projection,
+    temporary_reference_image_encoder,
+    verify_clip_activation_quantization,
+    verify_clip_weight_quantization,
+)
+from quant.fima_q import _block_targets, _capture_block_inputs, _clip_blocks
 
 
 def estimate_aph_weights(
@@ -207,6 +223,8 @@ def quantize_clip_mlp_weights(
     aph_weights: torch.Tensor,
     *,
     weight_bits: int = 4,
+    activation_bits: int | None = None,
+    optimization_images: torch.Tensor | tuple[torch.Tensor, ...] | None = None,
     iterations: int = 20000,
     batch_size: int = 32,
     learning_rate: float = 1e-3,
@@ -469,6 +487,7 @@ def _process_aphq_encoder(
     clamp_weight,
     temperature,
     aph_perturbation,
+    reconstruct_only=False,
 ):
     transformer = result.visual.transformer if encoder == "image" else result.transformer
     for block_index, block in enumerate(transformer.resblocks):
@@ -509,6 +528,9 @@ def _process_aphq_encoder(
             learning_rate=mlp_learning_rate,
             clamp_weight=clamp_weight,
         )
+        if reconstruct_only:
+            transformer.resblocks[block_index] = reconstructed
+            continue
         with torch.no_grad():
             quantization_target = reconstructed.mlp(mlp_inputs)
         quantized = quantize_clip_mlp_weights(
@@ -526,6 +548,160 @@ def _process_aphq_encoder(
             rounding_warmup=rounding_warmup,
         )
         transformer.resblocks[block_index] = quantized
+
+
+def _patch_aph_importance(teacher, image_batches, tokens, target_probabilities, temperature,
+                          perturbation):
+    device = next(teacher.parameters()).device
+    sample_count = sum(batch.shape[0] for batch in image_batches)
+    if sample_count != target_probabilities.shape[0]:
+        raise ValueError("Patch Hessian images and reference probabilities do not match")
+    gradients = []
+    for sign in (1.0, -1.0):
+        batches = []
+        start = 0
+        for images in image_batches:
+            images = images.to(device)
+            saved = []
+
+            def perturb(_module, _inputs, output):
+                result = output.detach().float().add(sign * perturbation).to(output.dtype)
+                result = result.detach().requires_grad_(True)
+                saved.append(result)
+                return result
+
+            handle = teacher.visual.conv1.register_forward_hook(perturb)
+            try:
+                logits = teacher(images, tokens)[0]
+                count = images.shape[0]
+                target = target_probabilities[start:start + count]
+                loss = F.kl_div(
+                    F.log_softmax(logits / temperature, dim=-1),
+                    target, reduction="batchmean",
+                ) * (count / sample_count)
+                if len(saved) != 1:
+                    raise RuntimeError("Could not capture the perturbed patch output")
+                batches.append(torch.autograd.grad(loss, saved[0])[0].detach().cpu())
+            finally:
+                handle.remove()
+            start += count
+        gradients.append(torch.cat(batches, dim=0))
+    importance = (gradients[0].float() - gradients[1].float()).abs().mean(dim=0, keepdim=True)
+    if not torch.isfinite(importance).all().item():
+        raise ValueError("Patch Hessian importance is non-finite")
+    return importance.to(device)
+
+
+def _reconstruct_aphq_quantized_block(
+    model, teacher, encoder, image_batches, tokens, block_name, block, weight_map,
+    image_features, text_features, target_probabilities, *, weight_grids,
+    weight_bits, iterations, batch_size, weight_learning_rate, regularization,
+    beta_start, beta_end, rounding_warmup, temperature, aph_perturbation,
+    sample_dim=1,
+):
+    """Reconstruct one quantized block with APHQ's perturbation Hessian and QDrop."""
+    device = next(model.parameters()).device
+    inputs = _capture_block_inputs(model, encoder, image_batches, tokens, block, sample_dim)
+    teacher_block = teacher.get_submodule(block_name)
+    teacher_inputs = _capture_block_inputs(teacher, encoder, image_batches, tokens, teacher_block, sample_dim)
+    targets = _block_targets(teacher_block, teacher_inputs, device, batch_size, sample_dim)
+    peak = float(targets.abs().max())
+    representable_step = torch.finfo(targets.dtype).eps * max(peak, 1e-12)
+    perturbation = max(aph_perturbation, representable_step)
+    if sample_dim == 0:
+        importance = _patch_aph_importance(
+            teacher, image_batches, tokens, target_probabilities, temperature, perturbation,
+        )
+    else:
+        target_on_device = targets.to(device)
+        block_index = int(block_name.rsplit(".", 1)[-1])
+        downstream_loss = _aph_downstream_loss(
+            teacher, encoder, block_index, torch.zeros_like(target_on_device), tokens,
+            image_features, text_features, target_probabilities, temperature, batch_size,
+        )
+        importance = estimate_aph_weights(
+            target_on_device.float(), downstream_loss, sample_dim=1,
+            perturbation=perturbation, normalize=False,
+        )
+        del target_on_device
+
+    weight_quantizers = {
+        name: LearnedWeightQuantizer(
+            weight, weight_bits, weight_grids[block_name + "." + name]
+        ).to(device)
+        for name, weight in weight_map.items()
+    }
+    activation_quantizers = [
+        module for module in block.modules()
+        if isinstance(module, AffineActivationQuantizer)
+    ]
+    if not activation_quantizers:
+        raise ValueError(f"{block_name} has no calibrated activation quantizers")
+    for quantizer in activation_quantizers:
+        quantizer.enabled = True
+        quantizer.qdrop_enabled = True
+        quantizer.scale.requires_grad_(True)
+    weight_optimizer = torch.optim.Adam(
+        [quantizer.alpha for quantizer in weight_quantizers.values()],
+        lr=weight_learning_rate,
+    )
+    activation_optimizer = torch.optim.Adam(
+        [quantizer.scale for quantizer in activation_quantizers], lr=4e-5,
+    )
+    activation_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        activation_optimizer, T_max=iterations, eta_min=0.0,
+    )
+    dtypes = {name: parameter.dtype for name, parameter in block.named_parameters()}
+    sample_count = inputs.shape[sample_dim]
+    initial_loss = None
+    for step in range(iterations):
+        indices = torch.randperm(sample_count)[:min(batch_size, sample_count)]
+        quantized_input = inputs.index_select(sample_dim, indices).to(device)
+        raw_input = teacher_inputs.index_select(sample_dim, indices).to(device)
+        mixed = torch.where(torch.rand_like(quantized_input) < 0.5, quantized_input, raw_input)
+        target = targets.index_select(sample_dim, indices).to(device)
+        overrides = {
+            name: quantizer().to(dtype=dtypes[name])
+            for name, quantizer in weight_quantizers.items()
+        }
+        prediction = functional_call(block, overrides, (mixed,))
+        reconstruction = aph_weighted_loss(prediction.float(), target.float(), importance)
+        if initial_loss is None:
+            initial_loss = reconstruction.detach()
+            if not torch.isfinite(initial_loss).item() or initial_loss.item() <= 0:
+                raise ValueError(f"{block_name} APHQ reconstruction normalization is invalid")
+        loss = reconstruction * (2 / initial_loss)
+        progress = step / max(iterations - 1, 1)
+        if progress >= rounding_warmup:
+            decay = (progress - rounding_warmup) / (1 - rounding_warmup)
+            beta = beta_start + (beta_end - beta_start) * decay
+            for quantizer in weight_quantizers.values():
+                rounding = quantizer.rounding()
+                loss = loss + regularization * (1 - (2 * rounding - 1).abs().pow(beta)).sum()
+        if not torch.isfinite(loss).item():
+            raise ValueError(f"{block_name} APHQ reconstruction loss is non-finite")
+        weight_optimizer.zero_grad(set_to_none=True)
+        activation_optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        weight_optimizer.step()
+        activation_optimizer.step()
+        activation_scheduler.step()
+    for quantizer in activation_quantizers:
+        quantizer.qdrop_enabled = False
+    with torch.no_grad():
+        for name, quantizer in weight_quantizers.items():
+            parameter = dict(block.named_parameters())[name]
+            value = quantizer(hard=True).to(dtype=parameter.dtype)
+            if not torch.isfinite(value).all().item():
+                raise ValueError(f"{block_name}.{name} has non-finite quantized weights")
+            parameter.copy_(value)
+            parts = name.split(".")
+            owner = block.get_submodule(".".join(parts[:-1])) if len(parts) > 1 else block
+            grid_shape = (parameter.shape[0],) + (1,) * (parameter.ndim - 1)
+            setattr(owner, parts[-1] + "_quantization_grid", WeightQuantizationGrid(
+                weight_bits, quantizer.scale.reshape(grid_shape),
+                quantizer.zero_point.reshape(grid_shape),
+            ))
 
 
 def quantize_aphq_vit(
@@ -562,6 +738,13 @@ def quantize_aphq_vit(
         raise ValueError("weight_bits, iterations, and batch_size must be integers")
     if not 2 <= weight_bits <= 8 or iterations < 1 or batch_size < 1:
         raise ValueError("Invalid weight bit-width, iteration count, or batch size")
+    if activation_bits is not None and (
+        isinstance(activation_bits, bool) or not isinstance(activation_bits, int)
+        or not 2 <= activation_bits <= 16
+    ):
+        raise ValueError("activation_bits must be None or an integer from 2 through 16")
+    if activation_bits is not None and not (quantize_image and quantize_text):
+        raise ValueError("W/A calibration requires both CLIP encoders")
     numeric = (
         mlp_learning_rate, weight_learning_rate, regularization, beta_start, beta_end,
         rounding_warmup, activation_percentile, clamp_weight, temperature, aph_perturbation,
@@ -591,6 +774,14 @@ def quantize_aphq_vit(
     if ((calibration_tokens < 0).any().item()
             or (calibration_tokens >= model.vocab_size).any().item()):
         raise ValueError("Token IDs are outside the CLIP vocabulary")
+    optim_batches = _batches(
+        calibration_images if optimization_images is None else optimization_images,
+        "optimization_images",
+    )
+    for images in optim_batches:
+        if (images.ndim != 4 or not images.is_floating_point()
+                or not torch.isfinite(images).all().item()):
+            raise ValueError("Optimization images must be finite floating-point NCHW tensors")
 
     teacher = copy.deepcopy(model).eval()
     teacher.requires_grad_(False)
@@ -598,7 +789,7 @@ def quantize_aphq_vit(
     device = next(result.parameters()).device
     tokens = calibration_tokens.to(device=device, dtype=torch.long)
     image_features, text_features, target_probabilities = _zero_shot_reference(
-        teacher, image_batches, tokens, temperature, batch_size
+        teacher, optim_batches, tokens, temperature, batch_size
     )
     options = dict(
         weight_bits=weight_bits,
@@ -615,12 +806,62 @@ def quantize_aphq_vit(
         temperature=temperature,
         aph_perturbation=aph_perturbation,
     )
+    if activation_bits is not None:
+        for encoder in ("image", "text"):
+            _process_aphq_encoder(
+                result, teacher, encoder, optim_batches, tokens, image_features,
+                text_features, target_probabilities, reconstruct_only=True, **options,
+            )
+        grids = prepare_clip_quantization(
+            result, image_batches, tokens, weight_bits, activation_bits, token_wise=False,
+        )
+        block_options = dict(
+            weight_grids=grids, weight_bits=weight_bits, iterations=iterations,
+            batch_size=batch_size, weight_learning_rate=weight_learning_rate,
+            regularization=regularization, beta_start=beta_start, beta_end=beta_end,
+            rounding_warmup=rounding_warmup, temperature=temperature,
+            aph_perturbation=aph_perturbation,
+        )
+        _reconstruct_aphq_quantized_block(
+            result, teacher, "image", optim_batches, tokens, "visual.conv1",
+            result.visual.conv1, {"weight": result.visual.conv1.weight},
+            image_features, text_features, target_probabilities,
+            sample_dim=0, **block_options,
+        )
+        for name, block, weights in _clip_blocks(result.visual.transformer, "visual.transformer"):
+            _reconstruct_aphq_quantized_block(
+                result, teacher, "image", optim_batches, tokens, name, block, weights,
+                image_features, text_features, target_probabilities, **block_options,
+            )
+        projection_options = dict(
+            weight_bits=weight_bits, iterations=iterations, batch_size=batch_size,
+            learning_rate=weight_learning_rate, regularization=regularization,
+            beta_start=beta_start, beta_end=beta_end, warmup_fraction=rounding_warmup,
+            normalize_loss=True,
+        )
+        reconstruct_clip_projection(
+            result, teacher, "image", optim_batches, tokens, grids["visual.proj"],
+            **projection_options,
+        )
+        with temporary_reference_image_encoder(result, teacher):
+            for name, block, weights in _clip_blocks(result.transformer, "transformer"):
+                _reconstruct_aphq_quantized_block(
+                    result, teacher, "text", optim_batches, tokens, name, block, weights,
+                    image_features, text_features, target_probabilities, **block_options,
+                )
+            reconstruct_clip_projection(
+                result, teacher, "text", optim_batches, tokens, grids["text_projection"],
+                **projection_options,
+            )
+        verify_clip_activation_quantization(result, activation_bits)
+        verify_clip_weight_quantization(result, weight_bits)
+        return result
     if quantize_image:
         _process_aphq_encoder(
             result,
             teacher,
             "image",
-            image_batches,
+            optim_batches,
             tokens,
             image_features,
             text_features,
@@ -632,7 +873,7 @@ def quantize_aphq_vit(
             result,
             teacher,
             "text",
-            image_batches,
+            optim_batches,
             tokens,
             image_features,
             text_features,

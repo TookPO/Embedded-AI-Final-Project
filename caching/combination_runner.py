@@ -18,7 +18,14 @@ from clip.clip import _transform
 from pruning.apoz import prune_apoz
 from pruning.corp import prune_corp
 from pruning.snapvit import prune_snapvit
+from quant.activation_quant import (
+    recalibrate_clip_activations,
+    requantize_corp_projection_weights,
+    verify_clip_activation_quantization,
+    verify_clip_weight_quantization,
+)
 from quant.aphq_vit import quantize_aphq_vit
+from quant.baseline.rtn import quantize_rtn
 from quant.fima_q import quantize_fima_q
 from quant.ls_vit import quantize_ls_vit
 
@@ -46,7 +53,7 @@ CIFAR10_CLASSES = (
     "truck",
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _json_hash(value):
@@ -69,6 +76,9 @@ def _source_fingerprint(project_root):
         "pruning/apoz.py",
         "pruning/corp.py",
         "pruning/snapvit.py",
+        "pruning/baseline/l1.py",
+        "quant/activation_quant.py",
+        "quant/baseline/rtn.py",
         "quant/aphq_vit.py",
         "quant/fima_q.py",
         "quant/ls_vit.py",
@@ -199,6 +209,30 @@ def _class_balanced_indices(dataset, samples_per_class, seed):
     return sorted(selected)
 
 
+def _class_balanced_total_indices(dataset, total, seed):
+    """Select an exact total and report the seed-determined class allocation."""
+    if isinstance(total, bool) or not isinstance(total, int) or total < 1:
+        raise ValueError("total must be a positive integer")
+    if not dataset.classes:
+        raise ValueError("The dataset must contain at least one class")
+    grouped = [[] for _ in dataset.classes]
+    for index, (_, label) in enumerate(dataset.samples):
+        grouped[label].append(index)
+    base, remainder = divmod(total, len(grouped))
+    extra_labels = set(random.Random(seed).sample(range(len(grouped)), remainder))
+    allocation = {
+        name: base + (label in extra_labels)
+        for label, name in enumerate(dataset.classes)
+    }
+    selected = []
+    for label, (name, indices) in enumerate(zip(dataset.classes, grouped)):
+        count = allocation[name]
+        if len(indices) < count:
+            raise ValueError(f"Class {name} needs at least {count} samples in {dataset.root}")
+        selected.extend(random.Random(seed + label).sample(indices, count))
+    return sorted(selected), allocation
+
+
 def _subset_identity(dataset, indices, split, samples_per_class, seed, transform_name):
     samples = []
     root = Path(dataset.root)
@@ -288,6 +322,86 @@ def _loader(dataset, indices, batch_size, workers):
         shuffle=False,
         num_workers=workers,
         pin_memory=torch.cuda.is_available(),
+    )
+
+
+def _prepare_balanced_valid_subset(dataset, total, seed, transform_name,
+                                   evaluation_hashes, evaluation_id, batch_size, workers):
+    indices, allocation = _class_balanced_total_indices(dataset, total, seed)
+    subset_id, manifest = _subset_identity(
+        dataset, indices, "valid", allocation, seed, transform_name
+    )
+    indices, audit = _replace_overlapping_calibration(
+        dataset, indices, manifest, evaluation_hashes, seed
+    )
+    count = audit["initial_overlapping_sample_count"]
+    if count:
+        subset_id, manifest = _subset_identity(
+            dataset, indices, "valid", allocation, seed, transform_name
+        )
+    audit["evaluation_subset_id"] = evaluation_id
+    manifest["sampling"] = {
+        "total_samples": total,
+        "class_counts": allocation,
+        "remainder_policy": "seeded random selection of classes",
+        "seed": seed,
+    }
+    manifest["overlap_replacement"] = audit
+    subset_id = _json_hash(manifest)
+    if {sample["sha256"] for sample in manifest["samples"]} & evaluation_hashes:
+        raise ValueError("CINIC-10 valid and evaluation subsets contain identical image files")
+    images = tuple(
+        batch.cpu() for batch, _ in _loader(dataset, indices, batch_size, workers)
+    )
+    return images, subset_id, manifest, audit
+
+
+def _prepare_official_dataset(data_root, preprocess, seed, config):
+    root = Path(data_root).expanduser().resolve()
+    valid_root, test_root = root / "valid", root / "test"
+    if not valid_root.is_dir() or not test_root.is_dir():
+        raise FileNotFoundError(
+            f"Expected extracted CINIC-10 valid and test folders at {root}"
+        )
+    valid = ImageFolder(valid_root, transform=preprocess)
+    test = ImageFolder(test_root, transform=preprocess)
+    if tuple(valid.classes) != CIFAR10_CLASSES or tuple(test.classes) != CIFAR10_CLASSES:
+        raise ValueError("Unexpected CINIC-10 class order in valid or test split")
+    evaluation_indices = _class_balanced_indices(
+        test, config["evaluation_per_class"], seed + 100_000
+    )
+    transform_name = str(preprocess)
+    evaluation_id, evaluation_manifest = _subset_identity(
+        test, evaluation_indices, "test", config["evaluation_per_class"],
+        seed + 100_000, transform_name,
+    )
+    evaluation_hashes = {sample["sha256"] for sample in evaluation_manifest["samples"]}
+    subsets = {}
+    for name, total in (("calibration", 128), ("optimization", 1024)):
+        images, subset_id, manifest, audit = _prepare_balanced_valid_subset(
+            valid, total, seed, transform_name, evaluation_hashes, evaluation_id,
+            config["calibration_batch_size"], config["workers"],
+        )
+        subsets[name] = (images, subset_id, manifest)
+        print(
+            f"CINIC-10 {name}: valid {total} images; "
+            f"class counts={manifest['sampling']['class_counts']}; "
+            f"test-byte-overlap replacements={audit['initial_overlapping_sample_count']}"
+        )
+    tokens = clip.tokenize([f"a photo of a {name}" for name in CIFAR10_CLASSES])
+    subset_manifest = {
+        "calibration_id": subsets["calibration"][1],
+        "calibration_manifest": subsets["calibration"][2],
+        "optimization_id": subsets["optimization"][1],
+        "optimization_manifest": subsets["optimization"][2],
+        "evaluation_id": evaluation_id,
+        "evaluation_manifest": evaluation_manifest,
+        "class_tokens_sha256": hashlib.sha256(tokens.contiguous().numpy().tobytes()).hexdigest(),
+    }
+    return (
+        subsets["calibration"][0], subsets["optimization"][0], tokens,
+        _loader(test, evaluation_indices, config["evaluation_batch_size"], config["workers"]),
+        subset_manifest,
     )
 
 
@@ -431,9 +545,11 @@ def _run_pruner(name, model, images, tokens, config):
     raise ValueError(f"Unknown pruning method: {name}")
 
 
-def _run_quantizer(name, model, images, tokens, config):
+def _run_quantizer(name, model, images, optimization_images, tokens, config):
     options = {
         "weight_bits": config["weight_bits"],
+        "activation_bits": config["activation_bits"],
+        "optimization_images": optimization_images,
         "quantize_image": True,
         "quantize_text": True,
         "iterations": config["quant_iterations"],
@@ -465,26 +581,17 @@ def _run_quantizer(name, model, images, tokens, config):
 
 
 def _quantization_scopes(method):
-    if method == "APHQ-ViT":
-        image_paths = (
-            "visual.transformer.resblocks[*].mlp.c_fc.weight",
-            "visual.transformer.resblocks[*].mlp.c_proj.weight",
-        )
-        text_paths = (
-            "transformer.resblocks[*].mlp.c_fc.weight",
-            "transformer.resblocks[*].mlp.c_proj.weight",
-        )
-    elif method in ("FIMA-Q", "LS-ViT"):
+    if method in ("APHQ-ViT", "FIMA-Q", "LS-ViT"):
         suffixes = (
             "attn.in_proj_weight",
             "attn.out_proj.weight",
             "mlp.c_fc.weight",
             "mlp.c_proj.weight",
         )
-        image_paths = tuple(
+        image_paths = ("visual.conv1.weight", "visual.proj") + tuple(
             f"visual.transformer.resblocks[*].{suffix}" for suffix in suffixes
         )
-        text_paths = tuple(
+        text_paths = ("text_projection",) + tuple(
             f"transformer.resblocks[*].{suffix}" for suffix in suffixes
         )
     else:
@@ -497,12 +604,12 @@ def _final_quantization_grid_status(order, pruning_method, pruning_ratio):
         return "Quantization follows pruning; targeted weights finish on the method's fake-quant grid."
     if pruning_method == "CORP" and pruning_ratio > 0:
         return (
-            "CORP compensation runs after quantization and may move retained "
-            "MLP c_proj.weight values off-grid."
+            "CORP-compensated c_proj weights are requantized on their saved grid; "
+            "activation scales are recalibrated on validation data."
         )
     return (
         "Post-quantization pruning only selects/slices weights; retained targeted "
-        "weights remain on the fake-quant grid."
+        "weights remain on the fake-quant grid; activation scales are recalibrated."
     )
 
 
@@ -626,7 +733,11 @@ def _metrics(model, baseline, loader, tokens, device, config, cache_root, labels
         "Text weight setting": labels["text_weight_setting"],
         "Quantization module scope": labels["quantization_module_scope"],
         "Final fake-quant grid status": labels["final_fake_quant_grid_status"],
-        "Activation setting": "not quantized",
+        "Activation setting": labels.get("activation_setting", "not quantized"),
+        "Run quantization precision": {
+            "weight_bits": config["weight_bits"],
+            "activation_bits": config["activation_bits"],
+        },
         "MLP neurons kept (image/text)": {
             "image": retained_neurons["image"],
             "text": retained_neurons["text"],
@@ -649,6 +760,7 @@ def _metrics(model, baseline, loader, tokens, device, config, cache_root, labels
         "CUDA peak allocated (MB)": peak_mb,
         "Dataset": "CINIC-10",
         "Calibration subset ID": labels["calibration_subset_id"],
+        "Optimization subset ID": labels.get("optimization_subset_id"),
         "Evaluation subset ID": labels["evaluation_subset_id"],
         "Runtime": {
             "Python": sys.version.split()[0],
@@ -700,7 +812,7 @@ def _save_completed_stage(stage_model_path, stage_metadata_path, model, metadata
     return model_sha, rng_state
 
 
-def _experiment(model, baseline, order, pruning_method, quant_method, images, tokens,
+def _experiment(model, baseline, order, pruning_method, quant_method, images, optimization_images, tokens,
                 loader, device, config, cache_root, common_manifest, code_fingerprint):
     descriptor = {
         "order": order,
@@ -726,10 +838,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
     current_model = None
     stage_1_rng = None
     quantization_scopes = _quantization_scopes(quant_method)
-    if quant_method == "APHQ-ViT":
-        setting_scope = "MLP c_fc/c_proj weights only"
-    else:
-        setting_scope = "attention and MLP weights"
+    setting_scope = "patch, attention, MLP and projection weights"
     labels = {
         "label": f"{order} / {pruning_method} + {quant_method}",
         "pruning_method": pruning_method,
@@ -740,10 +849,14 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
             f"W{config['weight_bits']} fake on {setting_scope}; FP32 parameter storage"
         ),
         "quantization_module_scope": quantization_scopes,
+        "activation_setting": (
+            f"A{config['activation_bits']} fake; patch input A8; FP arithmetic"
+        ),
         "final_fake_quant_grid_status": _final_quantization_grid_status(
             order, pruning_method, config["pruning_ratio"]
         ),
         "calibration_subset_id": common_manifest["calibration_subset_id"],
+        "optimization_subset_id": common_manifest["optimization_subset_id"],
         "evaluation_subset_id": common_manifest["evaluation_subset_id"],
         "class_tokens_sha256": common_manifest["class_tokens_sha256"],
     }
@@ -769,6 +882,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
             "options": options,
             "input_model_sha256": previous_sha,
             "calibration_subset_id": common_manifest["calibration_subset_id"],
+            "optimization_subset_id": common_manifest["optimization_subset_id"],
             "evaluation_subset_id": common_manifest["evaluation_subset_id"],
             "class_tokens_sha256": common_manifest["class_tokens_sha256"],
         }
@@ -777,6 +891,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
         )
         if cached is not None:
             current_model, restored_rng, previous_sha = cached
+            if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
+                verify_clip_activation_quantization(current_model, config["activation_bits"])
+                verify_clip_weight_quantization(current_model, config["weight_bits"])
             _restore_rng_state(restored_rng)
             if stage_number == 1:
                 stage_1_rng = restored_rng
@@ -807,6 +924,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
                         ),
                         "input_model_sha256": common_manifest["base_weights_fingerprint"],
                         "calibration_subset_id": common_manifest["calibration_subset_id"],
+                        "optimization_subset_id": common_manifest["optimization_subset_id"],
                         "evaluation_subset_id": common_manifest["evaluation_subset_id"],
                         "class_tokens_sha256": common_manifest["class_tokens_sha256"],
                     },
@@ -823,8 +941,20 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
         try:
             if kind == "pruning":
                 output_model = _run_pruner(method, stage_input, images, tokens, config)
+                if order == "quant_then_pruning":
+                    if method == "CORP" and config["pruning_ratio"] > 0:
+                        requantize_corp_projection_weights(output_model, config["weight_bits"])
+                    recalibrate_clip_activations(
+                        output_model, images, tokens, config["weight_bits"],
+                        config["activation_bits"], token_wise=quant_method != "APHQ-ViT",
+                    )
             else:
-                output_model = _run_quantizer(method, stage_input, images, tokens, config)
+                output_model = _run_quantizer(
+                    method, stage_input, images, optimization_images, tokens, config
+                )
+            if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
+                verify_clip_activation_quantization(output_model, config["activation_bits"])
+                verify_clip_weight_quantization(output_model, config["weight_bits"])
         except (RuntimeError, ValueError) as error:
             failure = {
                 **descriptor,
@@ -843,8 +973,16 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
         previous_sha, saved_rng = _save_completed_stage(
             stage_model_path, stage_metadata_path, output_model, expected
         )
-        current_model = output_model
         del output_model
+        loaded = _completed_stage(stage_model_path, stage_metadata_path, expected, device)
+        if loaded is None:
+            raise RuntimeError(f"Saved stage could not be reloaded for {experiment_id}")
+        current_model, _, loaded_sha = loaded
+        if loaded_sha != previous_sha:
+            raise RuntimeError(f"Saved stage checksum changed for {experiment_id}")
+        if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
+            verify_clip_activation_quantization(current_model, config["activation_bits"])
+            verify_clip_weight_quantization(current_model, config["weight_bits"])
         if stage_number == 2:
             del stage_input
         if stage_number == 1:
@@ -861,6 +999,14 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, to
         labels,
     )
     result["experiment_id"] = experiment_id
+    result["Weight grid verification"] = verify_clip_weight_quantization(current_model, config["weight_bits"])
+    result["Activation quantizer verification"] = verify_clip_activation_quantization(current_model, config["activation_bits"])
+    result["Post-pruning quantization"] = (
+        "CORP compensation, saved-grid weight requantization, then valid-set activation recalibration"
+        if order == "quant_then_pruning" and pruning_method == "CORP" and config["pruning_ratio"] > 0
+        else "valid-set activation recalibration after pruning"
+        if order == "quant_then_pruning" else "not applicable"
+    )
     result["resume_support"] = "completed-stage checkpoints only; optimizer-step resume is unavailable in method APIs"
     _atomic_json(directory / "experiment_result.json", {
         **descriptor,
@@ -874,8 +1020,9 @@ def run_ordered_experiments(
     order,
     project_root,
     data_root,
+    selected_combinations=None,
     cache_root="caching/runs",
-    calibration_per_class=64,
+    calibration_per_class=None,
     evaluation_per_class=9000,
     calibration_batch_size=16,
     evaluation_batch_size=64,
@@ -883,7 +1030,8 @@ def run_ordered_experiments(
     workers=2,
     seed=42,
     pruning_ratio=0.25,
-    weight_bits=4,
+    weight_bits=3,
+    activation_bits=3,
     quant_iterations=20000,
     snapvit_evolution_steps=8,
     snapvit_population_size=8,
@@ -894,6 +1042,27 @@ def run_ordered_experiments(
 ):
     if order not in ("pruning_then_quant", "quant_then_pruning"):
         raise ValueError(f"Unsupported compression order: {order}")
+    if selected_combinations is None:
+        selected_combinations = COMBINATIONS
+    else:
+        try:
+            selected_combinations = tuple(selected_combinations)
+        except TypeError as error:
+            raise ValueError("selected_combinations must be a non-empty sequence of method pairs") from error
+        if not selected_combinations or any(
+            not isinstance(pair, (tuple, list)) or len(pair) != 2
+            or any(not isinstance(name, str) for name in pair)
+            for pair in selected_combinations
+        ):
+            raise ValueError("selected_combinations must contain method pairs")
+        selected_combinations = tuple(tuple(pair) for pair in selected_combinations)
+        if len(set(selected_combinations)) != len(selected_combinations):
+            raise ValueError("selected_combinations must not contain duplicates")
+        unsupported = set(selected_combinations) - set(COMBINATIONS)
+        if unsupported:
+            raise ValueError(f"Unsupported method combinations: {sorted(unsupported)}")
+        if order == "pruning_then_quant" and ("APoZ", "APHQ-ViT") in selected_combinations:
+            raise ValueError("APoZ then APHQ-ViT is unsupported because QuickGELU APoZ scores are tied")
     project_root = Path(project_root).expanduser().resolve()
     cache_root = Path(cache_root).expanduser().resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
@@ -905,7 +1074,6 @@ def run_ordered_experiments(
     if any(not path.is_file() for path in required):
         raise FileNotFoundError(f"Project root does not contain required CLIP/method files: {project_root}")
     positive_integers = {
-        "calibration_per_class": calibration_per_class,
         "evaluation_per_class": evaluation_per_class,
         "calibration_batch_size": calibration_batch_size,
         "evaluation_batch_size": evaluation_batch_size,
@@ -920,6 +1088,8 @@ def run_ordered_experiments(
         for value in positive_integers.values()
     ):
         raise ValueError(f"Positive integer settings required: {positive_integers}")
+    if calibration_per_class is not None:
+        raise ValueError("calibration_per_class is obsolete; calibration uses 128 total valid samples")
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 0:
         raise ValueError("workers must be a non-negative integer")
     if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 0:
@@ -932,6 +1102,8 @@ def run_ordered_experiments(
         raise ValueError("pruning_ratio must be in [0, 1)")
     if isinstance(weight_bits, bool) or not isinstance(weight_bits, int) or not 2 <= weight_bits <= 8:
         raise ValueError("weight_bits must be an integer from 2 through 8 for all three quantizers")
+    if isinstance(activation_bits, bool) or not isinstance(activation_bits, int) or not 2 <= activation_bits <= 16:
+        raise ValueError("activation_bits must be an integer from 2 through 16")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
     if (
@@ -950,7 +1122,8 @@ def run_ordered_experiments(
     }
     config = {
         "model_name": "ViT-B/32",
-        "calibration_per_class": calibration_per_class,
+        "calibration_samples": 128,
+        "optimization_samples": 1024,
         "evaluation_per_class": evaluation_per_class,
         "calibration_batch_size": calibration_batch_size,
         "evaluation_batch_size": evaluation_batch_size,
@@ -959,7 +1132,9 @@ def run_ordered_experiments(
         "seed": seed,
         "pruning_ratio": pruning_ratio,
         "weight_bits": weight_bits,
+        "activation_bits": activation_bits,
         "quant_iterations": quant_iterations,
+        "selected_combinations": [list(pair) for pair in selected_combinations],
         "snapvit_evolution_steps": snapvit_evolution_steps,
         "snapvit_population_size": snapvit_population_size,
         "corp_lambda_reg": corp_lambda_reg,
@@ -981,6 +1156,7 @@ def run_ordered_experiments(
         "quantization_options": {
             name: {
                 "weight_bits": weight_bits,
+                "activation_bits": activation_bits,
                 "quantize_image": True,
                 "quantize_text": True,
                 "iterations": quant_iterations,
@@ -995,7 +1171,7 @@ def run_ordered_experiments(
         cache_root, config["model_name"], device, code_fingerprint, runtime_fingerprint
     )
     config["runtime_fingerprint"] = runtime_fingerprint
-    calibration_images, tokens, evaluation_loader, subset_manifest = _prepare_dataset(
+    calibration_images, optimization_images, tokens, evaluation_loader, subset_manifest = _prepare_official_dataset(
         data_root, preprocess, seed, config
     )
     common_manifest = {
@@ -1004,6 +1180,7 @@ def run_ordered_experiments(
         "base_weights_fingerprint": weights_fingerprint,
         "code_fingerprint": code_fingerprint,
         "calibration_subset_id": subset_manifest["calibration_id"],
+        "optimization_subset_id": subset_manifest["optimization_id"],
         "evaluation_subset_id": subset_manifest["evaluation_id"],
         "class_tokens_sha256": subset_manifest["class_tokens_sha256"],
         "subset_manifest": subset_manifest,
@@ -1014,12 +1191,11 @@ def run_ordered_experiments(
     dataset_manifest_path = (
         cache_root
         / "datasets"
-        / f"cinic10-{subset_manifest['calibration_id'][:12]}-{subset_manifest['evaluation_id'][:12]}.json"
+        / f"cinic10-{subset_manifest['calibration_id'][:12]}-{subset_manifest['optimization_id'][:12]}-{subset_manifest['evaluation_id'][:12]}.json"
     )
     _atomic_json(dataset_manifest_path, common_manifest)
     print(
-        f"Dataset=CINIC-10 | calibration=valid {calibration_per_class}/class "
-        f"({calibration_per_class * len(CIFAR10_CLASSES)} total) | "
+        "Dataset=CINIC-10 | calibration=valid 128 total | optimization=valid 1024 total | "
         f"evaluation=test {evaluation_per_class}/class "
         f"({evaluation_per_class * len(CIFAR10_CLASSES)} total) | seed={seed}"
     )
@@ -1033,6 +1209,7 @@ def run_ordered_experiments(
         "quantization_module_scope": {"image": (), "text": ()},
         "final_fake_quant_grid_status": "not quantized",
         "calibration_subset_id": subset_manifest["calibration_id"],
+        "optimization_subset_id": subset_manifest["optimization_id"],
         "evaluation_subset_id": subset_manifest["evaluation_id"],
     }
     baseline_result = _metrics(
@@ -1046,7 +1223,27 @@ def run_ordered_experiments(
         baseline_labels,
     )
     results = [baseline_result]
-    for pruning_method, quant_method in COMBINATIONS:
+    rtn = quantize_rtn(
+        baseline, weight_bits=weight_bits, activation_bits=activation_bits,
+        calibration_images=calibration_images, calibration_tokens=tokens,
+    ).eval()
+    rtn_labels = {
+        **baseline_labels,
+        "label": "RTN",
+        "image_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
+        "text_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
+        "activation_setting": f"A{activation_bits} min-max fake; patch input A8; FP arithmetic",
+        "quantization_module_scope": _quantization_scopes("FIMA-Q"),
+        "final_fake_quant_grid_status": "verified on saved RTN grids",
+    }
+    rtn_result = _metrics(
+        rtn, baseline, evaluation_loader, tokens, device, config, cache_root, rtn_labels,
+    )
+    rtn_result["Weight grid verification"] = verify_clip_weight_quantization(rtn, weight_bits)
+    rtn_result["Activation quantizer verification"] = verify_clip_activation_quantization(rtn, activation_bits)
+    results.append(rtn_result)
+    del rtn
+    for pruning_method, quant_method in selected_combinations:
         if order == "pruning_then_quant" and (pruning_method, quant_method) == ("APoZ", "APHQ-ViT"):
             continue
         result = _experiment(
@@ -1056,6 +1253,7 @@ def run_ordered_experiments(
             pruning_method,
             quant_method,
             calibration_images,
+            optimization_images,
             tokens,
             evaluation_loader,
             device,
@@ -1093,12 +1291,38 @@ def run_ordered_experiments(
     return results
 
 
+def _precision_title_suffix(results):
+    precisions = set()
+    unknown = False
+    for item in results:
+        precision = item.get("Run quantization precision")
+        if not isinstance(precision, dict):
+            unknown = True
+            continue
+        weight_bits = precision.get("weight_bits")
+        activation_bits = precision.get("activation_bits")
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 1
+               for value in (weight_bits, activation_bits)):
+            unknown = True
+            continue
+        precisions.add((weight_bits, activation_bits))
+    if len(precisions) > 1:
+        return "mixed precision"
+    if unknown:
+        return "mixed or unknown precision" if precisions else "precision unavailable"
+    if not precisions:
+        return "precision unavailable"
+    weight_bits, activation_bits = next(iter(precisions))
+    return f"W{weight_bits}A{activation_bits}"
+
+
 def plot_comparison(results, title):
     import matplotlib.pyplot as plt
 
     successful = [item for item in results if item.get("status") == "complete"]
     if not successful:
         raise ValueError("No completed results are available to plot")
+    precision_suffix = _precision_title_suffix(successful)
     labels = [item["label"] for item in successful]
     figure, axes = plt.subplots(4, 4, figsize=(26, 22))
 
@@ -1208,6 +1432,9 @@ def plot_comparison(results, title):
     axes.flat[13].grid(axis="y", alpha=0.25)
     for axis in axes.flat[14:]:
         axis.set_visible(False)
-    figure.suptitle(title)
+    for axis in axes.flat:
+        if axis.get_visible():
+            axis.set_title(f"{axis.get_title()} ({precision_suffix})")
+    figure.suptitle(f"{title} ({precision_suffix})")
     figure.tight_layout()
     plt.show()

@@ -210,20 +210,7 @@ def _install_compensation(layers, selections, fitted, encoder):
                 bias.copy_(c_proj.bias.detach())
             bias.add_(correction @ intercept.to(device=device, dtype=dtype))
         if narrowed_proj.bias is None:
-            replacement = nn.Linear(
-                narrowed_proj.in_features,
-                narrowed_proj.out_features,
-                bias=True,
-                device=device,
-                dtype=dtype,
-            )
-            with torch.no_grad():
-                replacement.weight.copy_(narrowed_proj.weight)
-                replacement.bias.copy_(bias)
-            replacement.weight.requires_grad_(c_proj.weight.requires_grad)
-            replacement.bias.requires_grad_(c_proj.bias.requires_grad if c_proj.bias is not None else True)
-            replacement.train(c_proj.training)
-            narrowed_proj = replacement
+            narrowed_proj.bias = nn.Parameter(bias)
         else:
             with torch.no_grad():
                 narrowed_proj.bias.copy_(bias)

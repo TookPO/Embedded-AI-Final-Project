@@ -1095,10 +1095,12 @@ def run_ordered_experiments(
 
 def plot_comparison(results, title):
     import matplotlib.pyplot as plt
+    from caching.combination_runner import _precision_title_suffix
 
     successful = [item for item in results if item.get("status") == "complete"]
     if not successful:
         raise ValueError("No completed results are available to plot")
+    precision_suffix = _precision_title_suffix(successful)
     labels = [item["label"] for item in successful]
     figure, axes = plt.subplots(4, 4, figsize=(26, 22))
 
@@ -1208,6 +1210,9 @@ def plot_comparison(results, title):
     axes.flat[13].grid(axis="y", alpha=0.25)
     for axis in axes.flat[14:]:
         axis.set_visible(False)
-    figure.suptitle(title)
+    for axis in axes.flat:
+        if axis.get_visible():
+            axis.set_title(f"{axis.get_title()} ({precision_suffix})")
+    figure.suptitle(f"{title} ({precision_suffix})")
     figure.tight_layout()
     plt.show()
