@@ -26,13 +26,14 @@ from quant.baseline.rtn import quantize_rtn
 
 
 PAIRS = (
+    ("SnapViT", "APHQ-ViT"),
+    ("SnapViT", "FIMA-Q"),
+    ("SnapViT", "LS-ViT"),
     ("CORP", "APHQ-ViT"),
     ("CORP", "FIMA-Q"),
     ("CORP", "LS-ViT"),
-    ("SnapViT", "FIMA-Q"),
-    ("APoZ", "APHQ-ViT"),
 )
-ORDERS = ("pruning_then_quant", "quant_then_pruning")
+ORDERS = ("quant_then_pruning",)
 SEED = 42
 
 
@@ -114,13 +115,14 @@ def check_result_json(path):
 def config():
     return {
         "model_name": "ViT-B/32", "seed": SEED, "pruning_ratio": 0.25,
+        "main_quant_method": None,
         "weight_bits": 3, "activation_bits": 3, "quant_iterations": 2,
         "method_batch_size": 2, "fima_rank": 1, "warmup": 0, "trials": 1,
         "snapvit_evolution_steps": 1, "snapvit_population_size": 2,
         "corp_lambda_reg": 1e-3,
         "pruning_options": {
             name: {"pruning_ratio": 0.25, "method_batch_size": 2}
-            for name in ("CORP", "SnapViT", "APoZ")
+            for name in ("CORP", "SnapViT")
         },
         "quantization_options": {
             name: {"weight_bits": 3, "activation_bits": 3, "iterations": 2}
@@ -135,7 +137,22 @@ def main():
     parser.add_argument("--data-root", type=Path, default=Path("/content/data/CINIC-10"))
     parser.add_argument("--cache-root", type=Path, default=Path("/content/smoke_cache"))
     parser.add_argument("--project-root", type=Path, default=Path("/content"))
+    parser.add_argument(
+        "--main-quant", choices=("APHQ-ViT", "FIMA-Q", "LS-ViT"),
+        help="Also persist and verify the selected quant-only model artifact",
+    )
+    parser.add_argument(
+        "--only", type=lambda value: value.replace("+", "/"),
+        choices=("RTN",) + tuple(
+            f"{order}/{prune}/{quant}" for order in ORDERS for prune, quant in PAIRS
+        ),
+        help="Run RTN or one combination, e.g. quant_then_pruning/SnapViT/FIMA-Q",
+    )
     args = parser.parse_args()
+    if args.main_quant and args.only is not None:
+        selected_quant = args.only.rsplit("/", 1)[-1]
+        if args.only == "RTN" or selected_quant != args.main_quant:
+            raise ValueError("--only must select a pruning combination using --main-quant")
     if not (args.data_root / "valid").is_dir() or not (args.data_root / "test").is_dir():
         raise FileNotFoundError(f"Expected CINIC-10 valid/ and test/ folders at {args.data_root}")
     if not torch.cuda.is_available():
@@ -157,6 +174,7 @@ def main():
     probe_images = next(iter(loader))[0].to(device)
     device_tokens = tokens.to(device)
     options = config()
+    options["main_quant_method"] = args.main_quant
     options["runtime_fingerprint"] = runtime
     common = {
         "model_name": "ViT-B/32", "runtime_fingerprint": runtime,
@@ -169,6 +187,8 @@ def main():
         "class_names": list(runner.CIFAR10_CLASSES),
     }
     records = []
+    shared_quantization_hashes = {}
+    main_quant_artifacts = {}
 
     def run_case(name, operation, success_status="PASS"):
         start = time.perf_counter()
@@ -214,7 +234,8 @@ def main():
         check_result_json(result_path)
         return "W3A3, finite logits and cache round-trip"
 
-    run_case("RTN", baseline_case)
+    if args.only is None or args.only == "RTN":
+        run_case("RTN", baseline_case)
 
     def combination_case(order, prune, quant):
         before_save = {}
@@ -229,6 +250,7 @@ def main():
             result = runner._experiment(
                 baseline, baseline, order, prune, quant, calibration, optimization,
                 tokens, loader, device, options, run_root, common, code,
+                args.main_quant,
             )
         if result.get("status") != "complete":
             raise RuntimeError(
@@ -237,10 +259,67 @@ def main():
             )
         directory = run_root / "experiments" / result["experiment_id"]
         check_result_json(directory / "experiment_result.json")
+        result_json = json.loads((directory / "experiment_result.json").read_text(encoding="utf-8"))
+        shared_stage = result_json["shared_quantization_stage"]
+        shared_stage_path = run_root / shared_stage["path"]
+        shared_stage_metadata = json.loads(
+            shared_stage_path.with_suffix(".json").read_text(encoding="utf-8")
+        )
+        if runner._file_hash(shared_stage_path) != shared_stage["sha256"]:
+            raise AssertionError("Shared quantization stage checksum does not match the result")
+        if shared_stage_metadata["model_sha256"] != shared_stage["sha256"]:
+            raise AssertionError("Shared quantization stage checksum does not match its metadata")
+        if shared_stage_metadata["shared_quantization_id"] != shared_stage["id"]:
+            raise AssertionError("Shared quantization stage ID does not match its metadata")
+        if shared_stage_metadata["method"] != quant:
+            raise AssertionError("Shared quantization stage uses a different quantizer")
+        previous_hash = shared_quantization_hashes.setdefault(quant, shared_stage["sha256"])
+        if previous_hash != shared_stage["sha256"]:
+            raise AssertionError(f"{quant} did not reuse one shared quantization stage")
+        if quant == args.main_quant:
+            artifact = result_json.get("main_quant_artifact")
+            if not artifact:
+                raise AssertionError("Selected main-quant artifact is missing from result JSON")
+            artifact_model_path = run_root / artifact["model_file"]
+            artifact_state_path = run_root / artifact["state_dict_file"]
+            artifact_metadata_path = run_root / artifact["metadata_file"]
+            if runner._file_hash(artifact_model_path) != shared_stage["sha256"]:
+                raise AssertionError("Main-quant model file differs from its shared stage")
+            if artifact["model_sha256"] != shared_stage["sha256"]:
+                raise AssertionError("Main-quant model SHA differs from its shared stage")
+            if runner._file_hash(artifact_state_path) != artifact["state_dict_sha256"]:
+                raise AssertionError("Main-quant state_dict checksum mismatch")
+            artifact_metadata = json.loads(artifact_metadata_path.read_text(encoding="utf-8"))
+            if (artifact_metadata["shared_quantization_stage_id"] != shared_stage["id"]
+                    or artifact_metadata["shared_quantization_stage_sha256"] != shared_stage["sha256"]
+                    or artifact_metadata["method"] != args.main_quant
+                    or artifact_metadata["weight_bits"] != 3
+                    or artifact_metadata["activation_bits"] != 3):
+                raise AssertionError("Main-quant metadata does not match the shared W3A3 stage")
+            quantized_main = runner._load_payload(artifact_model_path, device)["model"].to(device).eval()
+            check_model(quantized_main, probe_images, device_tokens)
+            saved_state = torch.load(artifact_state_path, map_location=device, weights_only=False)
+            current_state = quantized_main.state_dict()
+            if saved_state.keys() != current_state.keys() or any(
+                not torch.equal(saved_state[name], current_state[name])
+                for name in current_state
+            ):
+                raise AssertionError("Main-quant state_dict differs from its model payload")
+            prior_artifact = main_quant_artifacts.setdefault(args.main_quant, artifact)
+            if prior_artifact != artifact:
+                raise AssertionError("Main-quant artifact differs across pruning combinations")
+        elif "main_quant_artifact" in result_json:
+            raise AssertionError("A non-selected quantization method exported a main-quant artifact")
         if "logits" not in before_save:
             raise AssertionError("Final stage was not saved; smoke cache must be fresh")
         stage_path = directory / "stage_2.pt"
         stage_metadata = json.loads((directory / "stage_2.json").read_text(encoding="utf-8"))
+        if stage_metadata["input_model_sha256"] != shared_stage["sha256"]:
+            raise AssertionError("Pruning stage did not consume the shared quantized model")
+        if stage_metadata["shared_quantization_stage_id"] != shared_stage["id"]:
+            raise AssertionError("Pruning stage metadata lost the shared quantization ID")
+        if stage_metadata["shared_quantization_stage_sha256"] != shared_stage["sha256"]:
+            raise AssertionError("Pruning stage metadata lost the shared quantization checksum")
         if runner._file_hash(stage_path) != stage_metadata["model_sha256"]:
             raise AssertionError("Final stage checksum does not match the saved metadata")
         loaded = runner._load_payload(stage_path, device)["model"].to(device).eval()
@@ -253,26 +332,17 @@ def main():
 
     for order in ORDERS:
         for prune, quant in PAIRS:
-            name = f"{order} / {prune} + {quant}"
-            if order == "pruning_then_quant" and (prune, quant) == ("APoZ", "APHQ-ViT"):
-                def check_unsupported():
-                    try:
-                        runner.run_ordered_experiments(
-                            order=order, project_root=args.project_root, data_root=args.data_root,
-                            cache_root=run_root, selected_combinations=((prune, quant),),
-                        )
-                    except ValueError as error:
-                        if "APoZ then APHQ-ViT is unsupported" not in str(error):
-                            raise
-                        return "unsupported: QuickGELU APoZ scores are tied; no model executed"
-                    raise AssertionError("Runner unexpectedly accepted APoZ before APHQ")
-
-                run_case(name + " (expected rejection)", check_unsupported, success_status="SKIP")
+            if args.only is not None and args.only != f"{order}/{prune}/{quant}":
                 continue
+            name = f"{order} / {prune} + {quant}"
             run_case(name, lambda order=order, prune=prune, quant=quant:
                      combination_case(order, prune, quant))
     summary = run_root / "smoke-summary.json"
-    runner._atomic_json(summary, {"configuration": options, "cases": records})
+    runner._atomic_json(summary, {
+        "configuration": options,
+        "main_quant_artifacts": main_quant_artifacts,
+        "cases": records,
+    })
     print("\nSmoke summary:")
     for record in records:
         print(f"{record['status']:4} {record['seconds']:8.1f}s {record['case']}: {record['detail']}")

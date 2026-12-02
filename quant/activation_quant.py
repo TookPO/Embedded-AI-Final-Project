@@ -150,7 +150,7 @@ def search_linear_quantization_parameters(
         raise ValueError("Linear bias must be finite")
     device = inputs.device
 
-    def candidate_grid(narrow, full, bits, *, minimum_scale=None):
+    def candidate_grid(narrow, full, bits, *, kind, minimum_scale=None):
         zero_count = min(16, 1 << bits)
         if candidates % zero_count:
             raise ValueError("candidates must be divisible by the number of zero points")
@@ -162,7 +162,13 @@ def search_linear_quantization_parameters(
         if minimum_scale is not None:
             scales = scales.clamp(min=minimum_scale)
         if not torch.isfinite(scales).all().item() or (scales <= 0).any().item():
-            raise ValueError("Linear percentile candidates produced invalid scales")
+            raise ValueError(
+                f"Linear {kind} percentile candidates produced invalid scales "
+                f"(nonfinite={(~torch.isfinite(scales)).sum().item()}, "
+                f"zero={(scales == 0).sum().item()}, negative={(scales < 0).sum().item()}, "
+                f"zero_narrow_ranges={(narrow == 0).sum().item()}, "
+                f"zero_full_ranges={(full == 0).sum().item()})"
+            )
         scales = scales.repeat(*([1] * narrow.ndim), zero_count)
         first_zero = (1 << (bits - 1)) - zero_count // 2
         zeros = torch.arange(first_zero, first_zero + zero_count, device=device)
@@ -176,7 +182,7 @@ def search_linear_quantization_parameters(
         w_upper = torch.quantile(weight, pct, dim=-1)
         w_lower = torch.quantile(weight, 1 - pct, dim=-1)
         weight_scales, weight_zeros = candidate_grid(
-            w_upper[0] - w_lower[0], w_upper[1] - w_lower[1], weight_bits
+            w_upper[0] - w_lower[0], w_upper[1] - w_lower[1], weight_bits, kind="weight"
         )
         weight_scales = weight_scales.transpose(0, 1)
         weight_zeros = weight_zeros.transpose(0, 1)
@@ -191,7 +197,7 @@ def search_linear_quantization_parameters(
     a_lower = torch.stack([torch.quantile(part, 1 - pct) for part in grouped], dim=-1).mean(dim=-1)
     activation_scales, activation_zeros = candidate_grid(
         a_upper[0] - a_lower[0], a_upper[1] - a_lower[1], activation_bits,
-        minimum_scale=1e-4,
+        kind="activation", minimum_scale=1e-4,
     )
 
     def quantize(values, scale, zero, bits):
@@ -891,10 +897,13 @@ def calibrate_clip_linears(model, image_batches, tokens, weight_bits, activation
             if not captured:
                 raise RuntimeError(f"No calibration activations captured for {name}")
             inputs = torch.cat(captured, dim=0).to(device)
-            weight_grid, activation_grid = search_linear_quantization_parameters(
-                inputs, weight, bias, weight_bits, activation_bits, token_wise=token_wise,
-                fixed_weight=fixed_weight,
-            )
+            try:
+                weight_grid, activation_grid = search_linear_quantization_parameters(
+                    inputs, weight, bias, weight_bits, activation_bits, token_wise=token_wise,
+                    fixed_weight=fixed_weight,
+                )
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
             scale, zero = activation_grid
             pending.append((owner, attribute, AffineActivationQuantizer(
                 activation_bits, scale, zero, learn_scale=True

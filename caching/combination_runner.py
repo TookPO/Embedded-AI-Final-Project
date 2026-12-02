@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import statistics
 import sys
 import tempfile
@@ -37,7 +38,6 @@ COMBINATIONS = (
     ("CORP", "APHQ-ViT"),
     ("CORP", "FIMA-Q"),
     ("CORP", "LS-ViT"),
-    ("APoZ", "APHQ-ViT"),
 )
 
 CIFAR10_CLASSES = (
@@ -812,8 +812,136 @@ def _save_completed_stage(stage_model_path, stage_metadata_path, model, metadata
     return model_sha, rng_state
 
 
+def _shared_quantization_cache(cache_root, config, quant_method, common_manifest, code_fingerprint):
+    relevant_config = {
+        key: config[key]
+        for key in (
+            "model_name", "seed", "weight_bits", "activation_bits",
+            "quant_iterations", "method_batch_size",
+        )
+    }
+    if quant_method == "FIMA-Q":
+        relevant_config["fima_rank"] = config["fima_rank"]
+    descriptor = {
+        "quantization_method": quant_method,
+        "quantization_options": config["quantization_options"][quant_method],
+        "configuration": relevant_config,
+        "common_manifest": common_manifest,
+        "code_fingerprint": code_fingerprint,
+        "seed": config["seed"],
+    }
+    fingerprint = _json_hash(descriptor)
+    shared_id = f"{quant_method.lower().replace('-', '')}-{fingerprint[:16]}"
+    relative_path = f"quantized/{shared_id}/stage_1.pt"
+    directory = Path(cache_root) / "quantized" / shared_id
+    expected = {
+        "schema_version": SCHEMA_VERSION,
+        "shared_quantization_fingerprint": fingerprint,
+        "shared_quantization_id": shared_id,
+        "model_name": config["model_name"],
+        "base_weights_fingerprint": common_manifest["base_weights_fingerprint"],
+        "code_fingerprint": code_fingerprint,
+        "seed": config["seed"],
+        "stage_number": 1,
+        "stage_kind": "quantization",
+        "method": quant_method,
+        "options": config["quantization_options"][quant_method],
+        "configuration": relevant_config,
+        "input_model_sha256": common_manifest["base_weights_fingerprint"],
+        "calibration_subset_id": common_manifest["calibration_subset_id"],
+        "optimization_subset_id": common_manifest["optimization_subset_id"],
+        "evaluation_subset_id": common_manifest["evaluation_subset_id"],
+        "class_tokens_sha256": common_manifest["class_tokens_sha256"],
+    }
+    return {
+        "id": shared_id,
+        "path": relative_path,
+        "directory": directory,
+        "model_path": directory / "stage_1.pt",
+        "metadata_path": directory / "stage_1.json",
+        "expected": expected,
+    }
+
+
+def _save_main_quant_artifact(cache_root, shared, model, quant_method, config, common_manifest):
+    directory = Path(cache_root) / "main_quant" / f"{quant_method}-{shared['id']}"
+    directory.mkdir(parents=True, exist_ok=True)
+    model_path = directory / "model.pt"
+    state_dict_path = directory / "state_dict.pt"
+    metadata_path = directory / "metadata.json"
+    shared_sha = shared["sha256"]
+    if _file_hash(shared["model_path"]) != shared_sha:
+        raise ValueError("Shared quantization model checksum changed before main-quant export")
+
+    if model_path.exists():
+        if _file_hash(model_path) != shared_sha:
+            raise ValueError(f"Existing main-quant model differs from shared stage: {model_path}")
+    else:
+        temporary = model_path.with_name(model_path.name + ".tmp")
+        shutil.copyfile(shared["model_path"], temporary)
+        os.replace(temporary, model_path)
+    model_file_sha = _file_hash(model_path)
+    if model_file_sha != shared_sha:
+        raise ValueError("Main-quant model checksum does not match the shared stage")
+
+    if not state_dict_path.is_file():
+        _save_payload(state_dict_path, model.state_dict())
+    state_dict_sha = _file_hash(state_dict_path)
+    artifact_configuration = {
+        key: config[key]
+        for key in (
+            "model_name", "seed", "weight_bits", "activation_bits",
+            "quant_iterations", "method_batch_size",
+        )
+    }
+    if quant_method == "FIMA-Q":
+        artifact_configuration["fima_rank"] = config["fima_rank"]
+    artifact_configuration["quantization_options"] = config["quantization_options"][quant_method]
+    metadata = {
+        "status": "complete",
+        "method": quant_method,
+        "weight_bits": config["weight_bits"],
+        "activation_bits": config["activation_bits"],
+        "shared_quantization_stage_id": shared["id"],
+        "shared_quantization_stage_path": shared["path"],
+        "shared_quantization_stage_sha256": shared_sha,
+        "model_file": model_path.name,
+        "model_file_sha256": model_file_sha,
+        "model_file_format": "shared stage payload containing model and RNG state",
+        "state_dict_file": state_dict_path.name,
+        "state_dict_sha256": state_dict_sha,
+        "calibration_subset_id": common_manifest["calibration_subset_id"],
+        "optimization_subset_id": common_manifest["optimization_subset_id"],
+        "evaluation_subset_id": common_manifest["evaluation_subset_id"],
+        "configuration": artifact_configuration,
+    }
+    if metadata_path.is_file():
+        existing = json.loads(metadata_path.read_text(encoding="utf-8"))
+        for key, value in metadata.items():
+            if existing.get(key) != value:
+                raise ValueError(f"Existing main-quant metadata mismatch for {key}: {metadata_path}")
+    else:
+        _atomic_json(metadata_path, metadata)
+    return {
+        "method": quant_method,
+        "path": str(directory.relative_to(cache_root)),
+        "model_file": str(model_path.relative_to(cache_root)),
+        "model_sha256": shared_sha,
+        "state_dict_file": str(state_dict_path.relative_to(cache_root)),
+        "state_dict_sha256": state_dict_sha,
+        "metadata_file": str(metadata_path.relative_to(cache_root)),
+    }
+
+
 def _experiment(model, baseline, order, pruning_method, quant_method, images, optimization_images, tokens,
-                loader, device, config, cache_root, common_manifest, code_fingerprint):
+                loader, device, config, cache_root, common_manifest, code_fingerprint,
+                main_quant_method=None):
+    shared_quantization = (
+        _shared_quantization_cache(
+            cache_root, config, quant_method, common_manifest, code_fingerprint
+        )
+        if order == "quant_then_pruning" else None
+    )
     descriptor = {
         "order": order,
         "pruning_method": pruning_method,
@@ -822,6 +950,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         "common_manifest": common_manifest,
         "code_fingerprint": code_fingerprint,
     }
+    if shared_quantization is not None:
+        descriptor["shared_quantization_stage_id"] = shared_quantization["id"]
+        descriptor["shared_quantization_stage_path"] = shared_quantization["path"]
     experiment_id = (
         f"{order}-{pruning_method.lower()}-{quant_method.lower().replace('-', '')}-"
         f"{_json_hash(descriptor)[:12]}"
@@ -837,6 +968,8 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     previous_sha = common_manifest["base_weights_fingerprint"]
     current_model = None
     stage_1_rng = None
+    shared_quantization_sha = None
+    main_quant_artifact = None
     quantization_scopes = _quantization_scopes(quant_method)
     setting_scope = "patch, attention, MLP and projection weights"
     labels = {
@@ -862,30 +995,45 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     }
 
     for stage_number, (kind, method) in enumerate(method_order, start=1):
-        stage_model_path = directory / f"stage_{stage_number}.pt"
-        stage_metadata_path = directory / f"stage_{stage_number}.json"
+        uses_shared_quantization = (
+            shared_quantization is not None and kind == "quantization"
+        )
+        if uses_shared_quantization:
+            shared_quantization["directory"].mkdir(parents=True, exist_ok=True)
+            stage_model_path = shared_quantization["model_path"]
+            stage_metadata_path = shared_quantization["metadata_path"]
+        else:
+            stage_model_path = directory / f"stage_{stage_number}.pt"
+            stage_metadata_path = directory / f"stage_{stage_number}.json"
         options = (
             config["pruning_options"][method]
             if kind == "pruning"
             else config["quantization_options"][method]
         )
-        expected = {
-            "schema_version": SCHEMA_VERSION,
-            "experiment_fingerprint": experiment_fingerprint,
-            "model_name": config["model_name"],
-            "base_weights_fingerprint": common_manifest["base_weights_fingerprint"],
-            "code_fingerprint": code_fingerprint,
-            "seed": config["seed"],
-            "stage_number": stage_number,
-            "stage_kind": kind,
-            "method": method,
-            "options": options,
-            "input_model_sha256": previous_sha,
-            "calibration_subset_id": common_manifest["calibration_subset_id"],
-            "optimization_subset_id": common_manifest["optimization_subset_id"],
-            "evaluation_subset_id": common_manifest["evaluation_subset_id"],
-            "class_tokens_sha256": common_manifest["class_tokens_sha256"],
-        }
+        if uses_shared_quantization:
+            expected = shared_quantization["expected"]
+        else:
+            expected = {
+                "schema_version": SCHEMA_VERSION,
+                "experiment_fingerprint": experiment_fingerprint,
+                "model_name": config["model_name"],
+                "base_weights_fingerprint": common_manifest["base_weights_fingerprint"],
+                "code_fingerprint": code_fingerprint,
+                "seed": config["seed"],
+                "stage_number": stage_number,
+                "stage_kind": kind,
+                "method": method,
+                "options": options,
+                "input_model_sha256": previous_sha,
+                "calibration_subset_id": common_manifest["calibration_subset_id"],
+                "optimization_subset_id": common_manifest["optimization_subset_id"],
+                "evaluation_subset_id": common_manifest["evaluation_subset_id"],
+                "class_tokens_sha256": common_manifest["class_tokens_sha256"],
+            }
+            if shared_quantization is not None and kind == "pruning":
+                expected["shared_quantization_stage_id"] = shared_quantization["id"]
+                expected["shared_quantization_stage_path"] = shared_quantization["path"]
+                expected["shared_quantization_stage_sha256"] = previous_sha
         cached = _completed_stage(
             stage_model_path, stage_metadata_path, expected, device
         )
@@ -897,6 +1045,20 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
             _restore_rng_state(restored_rng)
             if stage_number == 1:
                 stage_1_rng = restored_rng
+            if uses_shared_quantization:
+                shared_quantization_sha = previous_sha
+                if main_quant_method == quant_method:
+                    main_quant_artifact = _save_main_quant_artifact(
+                        cache_root,
+                        {
+                            **shared_quantization,
+                            "sha256": shared_quantization_sha,
+                        },
+                        current_model,
+                        quant_method,
+                        config,
+                        common_manifest,
+                    )
             continue
 
         if stage_number == 1:
@@ -965,6 +1127,14 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                 "error": str(error),
                 "completed_stage_1": stage_1_rng is not None,
             }
+            if shared_quantization is not None:
+                failure["shared_quantization_stage"] = {
+                    "id": shared_quantization["id"],
+                    "path": shared_quantization["path"],
+                    "sha256": shared_quantization_sha,
+                }
+            if main_quant_artifact is not None:
+                failure["main_quant_artifact"] = main_quant_artifact
             _atomic_json(directory / "experiment_result.json", failure)
             print(f"FAILED {labels['label']} at {kind}/{method}: {type(error).__name__}: {error}")
             return failure
@@ -987,6 +1157,20 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
             del stage_input
         if stage_number == 1:
             stage_1_rng = saved_rng
+        if uses_shared_quantization:
+            shared_quantization_sha = previous_sha
+            if main_quant_method == quant_method:
+                main_quant_artifact = _save_main_quant_artifact(
+                    cache_root,
+                    {
+                        **shared_quantization,
+                        "sha256": shared_quantization_sha,
+                    },
+                    current_model,
+                    quant_method,
+                    config,
+                    common_manifest,
+                )
 
     result = _metrics(
         current_model,
@@ -999,6 +1183,14 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         labels,
     )
     result["experiment_id"] = experiment_id
+    if shared_quantization is not None:
+        result["shared_quantization_stage"] = {
+            "id": shared_quantization["id"],
+            "path": shared_quantization["path"],
+            "sha256": shared_quantization_sha,
+        }
+    if main_quant_artifact is not None:
+        result["main_quant_artifact"] = main_quant_artifact
     result["Weight grid verification"] = verify_clip_weight_quantization(current_model, config["weight_bits"])
     result["Activation quantizer verification"] = verify_clip_activation_quantization(current_model, config["activation_bits"])
     result["Post-pruning quantization"] = (
@@ -1032,6 +1224,7 @@ def run_ordered_experiments(
     pruning_ratio=0.25,
     weight_bits=3,
     activation_bits=3,
+    main_quant_method=None,
     quant_iterations=20000,
     snapvit_evolution_steps=8,
     snapvit_population_size=8,
@@ -1042,6 +1235,14 @@ def run_ordered_experiments(
 ):
     if order not in ("pruning_then_quant", "quant_then_pruning"):
         raise ValueError(f"Unsupported compression order: {order}")
+    quantization_methods = {"APHQ-ViT", "FIMA-Q", "LS-ViT"}
+    if main_quant_method is not None:
+        if not isinstance(main_quant_method, str) or main_quant_method not in quantization_methods:
+            raise ValueError(
+                "main_quant_method must be None, APHQ-ViT, FIMA-Q, or LS-ViT"
+            )
+        if order != "quant_then_pruning":
+            raise ValueError("main_quant_method is supported only for quant_then_pruning")
     if selected_combinations is None:
         selected_combinations = COMBINATIONS
     else:
@@ -1063,6 +1264,11 @@ def run_ordered_experiments(
             raise ValueError(f"Unsupported method combinations: {sorted(unsupported)}")
         if order == "pruning_then_quant" and ("APoZ", "APHQ-ViT") in selected_combinations:
             raise ValueError("APoZ then APHQ-ViT is unsupported because QuickGELU APoZ scores are tied")
+    if main_quant_method is not None and not any(
+        quant_method == main_quant_method
+        for _, quant_method in selected_combinations
+    ):
+        raise ValueError("main_quant_method must be included in selected_combinations")
     project_root = Path(project_root).expanduser().resolve()
     cache_root = Path(cache_root).expanduser().resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
@@ -1133,6 +1339,7 @@ def run_ordered_experiments(
         "pruning_ratio": pruning_ratio,
         "weight_bits": weight_bits,
         "activation_bits": activation_bits,
+        "main_quant_method": main_quant_method,
         "quant_iterations": quant_iterations,
         "selected_combinations": [list(pair) for pair in selected_combinations],
         "snapvit_evolution_steps": snapvit_evolution_steps,
@@ -1151,7 +1358,7 @@ def run_ordered_experiments(
                 "population_size": snapvit_population_size if name == "SnapViT" else None,
                 "lambda_reg": corp_lambda_reg if name == "CORP" else None,
             }
-            for name in ("SnapViT", "CORP", "APoZ")
+            for name in ("SnapViT", "CORP")
         },
         "quantization_options": {
             name: {
@@ -1261,6 +1468,7 @@ def run_ordered_experiments(
             cache_root,
             common_manifest,
             code_fingerprint,
+            main_quant_method,
         )
         results.append(result)
         if device.type == "cuda":
@@ -1285,6 +1493,14 @@ def run_ordered_experiments(
         "configuration": config,
         "dataset_manifest_path": str(dataset_manifest_path),
         "dataset_manifest": common_manifest,
+        "main_quant_artifact": next(
+            (
+                item["main_quant_artifact"]
+                for item in results
+                if item.get("main_quant_artifact") is not None
+            ),
+            None,
+        ),
         "results": results,
     })
     print(f"Saved comparison summary: {summary_path}")

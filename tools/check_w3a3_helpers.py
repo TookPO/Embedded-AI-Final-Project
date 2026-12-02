@@ -1,12 +1,15 @@
 """Small Colab-only checks; run from the project root with python -m tools.check_w3a3_helpers."""
 
 import argparse
+import inspect
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 from torch import nn
 
+from caching import combination_runner
 from clip.model import CLIP
 from pruning.baseline.l1 import _narrow_linear_input, _narrow_linear_output, prune_l1
 from quant.activation_quant import (
@@ -24,6 +27,33 @@ from quant.activation_quant import (
 )
 from quant.baseline.rtn import quantize_rtn
 from quant.fima_q import _official_dplr_fim_components
+
+
+def check_runner_quantizer_dispatch():
+    options = {
+        "weight_bits": 3, "activation_bits": 3, "quant_iterations": 2,
+        "method_batch_size": 2, "fima_rank": 1,
+    }
+    sentinel = object()
+    for label, attribute in (
+        ("APHQ-ViT", "quantize_aphq_vit"),
+        ("FIMA-Q", "quantize_fima_q"),
+        ("LS-ViT", "quantize_ls_vit"),
+    ):
+        quantizer = getattr(combination_runner, attribute)
+        signature = inspect.signature(quantizer)
+
+        def verify_arguments(*args, **kwargs):
+            signature.bind(*args, **kwargs)
+            assert kwargs["weight_bits"] == 3 and kwargs["activation_bits"] == 3
+            assert kwargs["optimization_images"] is sentinel
+            return sentinel
+
+        with patch.object(combination_runner, attribute, side_effect=verify_arguments):
+            result = combination_runner._run_quantizer(
+                label, sentinel, sentinel, sentinel, sentinel, options
+            )
+        assert result is sentinel
 
 
 def check_attention(device):
@@ -203,6 +233,7 @@ def main():
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable; connect a Colab GPU before running this check")
     torch.manual_seed(42)
+    check_runner_quantizer_dispatch()
     check_attention(device)
     check_grid_and_pruning(device)
     check_calibration(device)

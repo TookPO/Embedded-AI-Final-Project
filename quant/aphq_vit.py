@@ -223,8 +223,6 @@ def quantize_clip_mlp_weights(
     aph_weights: torch.Tensor,
     *,
     weight_bits: int = 4,
-    activation_bits: int | None = None,
-    optimization_images: torch.Tensor | tuple[torch.Tensor, ...] | None = None,
     iterations: int = 20000,
     batch_size: int = 32,
     learning_rate: float = 1e-3,
@@ -710,6 +708,8 @@ def quantize_aphq_vit(
     calibration_tokens: torch.Tensor,
     *,
     weight_bits: int = 4,
+    activation_bits: int | None = None,
+    optimization_images: torch.Tensor | tuple[torch.Tensor, ...] | None = None,
     quantize_image: bool = True,
     quantize_text: bool = True,
     iterations: int = 20000,
@@ -725,8 +725,8 @@ def quantize_aphq_vit(
     temperature: float = 20.0,
     aph_perturbation: float = 1e-6,
 ) -> nn.Module:
-    # Apply APH-weighted ReLU reconstruction and learned weight rounding to CLIP ViT MLPs.
-    # Calibration images and class prompts must come from the validation split.
+    # W/A path: reconstruct MLPs, calibrate, then run QDrop block reconstruction.
+    # Calibration/optimization images and class prompts must come from the validation split.
     from clip.model import CLIP, VisionTransformer
 
     if not isinstance(model, CLIP) or not isinstance(model.visual, VisionTransformer):
