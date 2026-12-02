@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from caching.combination_runner import plot_comparison
-from combination_runner_fixed import plot_comparison as legacy_plot_comparison
+from caching.combination_runner_fixed import plot_comparison as legacy_plot_comparison
 
 
 def result(label, precision):
