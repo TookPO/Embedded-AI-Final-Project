@@ -20,6 +20,7 @@ from pruning.apoz import prune_apoz
 from pruning.corp import prune_corp
 from pruning.snapvit import prune_snapvit
 from quant.activation_quant import (
+    ReconstructionNonFiniteError,
     recalibrate_clip_activations,
     requantize_corp_projection_weights,
     verify_clip_activation_quantization,
@@ -808,6 +809,7 @@ def _save_completed_stage(stage_model_path, stage_metadata_path, model, metadata
         "schema_version": SCHEMA_VERSION,
         "status": "complete",
         "model_sha256": model_sha,
+        "activation_scale_projection": getattr(model, "activation_scale_projection", None),
     })
     return model_sha, rng_state
 
@@ -863,20 +865,24 @@ def _shared_quantization_cache(cache_root, config, quant_method, common_manifest
     }
 
 
-def _save_main_quant_artifact(cache_root, shared, model, quant_method, config, common_manifest):
-    directory = Path(cache_root) / "main_quant" / f"{quant_method}-{shared['id']}"
+def _save_main_quant_artifact(
+    cache_root, shared, model, quant_method, config, common_manifest, *, copy_model=True,
+):
+    directory = Path(cache_root) / "main_quant" / (
+        f"{quant_method}-{shared['id']}" + ("" if copy_model else "-reference")
+    )
     directory.mkdir(parents=True, exist_ok=True)
-    model_path = directory / "model.pt"
+    model_path = directory / "model.pt" if copy_model else shared["model_path"]
     state_dict_path = directory / "state_dict.pt"
     metadata_path = directory / "metadata.json"
     shared_sha = shared["sha256"]
     if _file_hash(shared["model_path"]) != shared_sha:
         raise ValueError("Shared quantization model checksum changed before main-quant export")
 
-    if model_path.exists():
+    if copy_model and model_path.exists():
         if _file_hash(model_path) != shared_sha:
             raise ValueError(f"Existing main-quant model differs from shared stage: {model_path}")
-    else:
+    elif copy_model:
         temporary = model_path.with_name(model_path.name + ".tmp")
         shutil.copyfile(shared["model_path"], temporary)
         os.replace(temporary, model_path)
@@ -905,7 +911,7 @@ def _save_main_quant_artifact(cache_root, shared, model, quant_method, config, c
         "shared_quantization_stage_id": shared["id"],
         "shared_quantization_stage_path": shared["path"],
         "shared_quantization_stage_sha256": shared_sha,
-        "model_file": model_path.name,
+        "model_file": model_path.name if copy_model else shared["path"],
         "model_file_sha256": model_file_sha,
         "model_file_format": "shared stage payload containing model and RNG state",
         "state_dict_file": state_dict_path.name,
@@ -914,7 +920,10 @@ def _save_main_quant_artifact(cache_root, shared, model, quant_method, config, c
         "optimization_subset_id": common_manifest["optimization_subset_id"],
         "evaluation_subset_id": common_manifest["evaluation_subset_id"],
         "configuration": artifact_configuration,
+        "activation_scale_projection": getattr(model, "activation_scale_projection", None),
     }
+    if not copy_model:
+        metadata["model_file_root"] = "cache root"
     if metadata_path.is_file():
         existing = json.loads(metadata_path.read_text(encoding="utf-8"))
         for key, value in metadata.items():
@@ -933,9 +942,44 @@ def _save_main_quant_artifact(cache_root, shared, model, quant_method, config, c
     }
 
 
+def _save_pruned_weight_artifact(cache_root, directory, model, model_sha, descriptor):
+    model_path = directory / "stage_2.pt"
+    if _file_hash(model_path) != model_sha:
+        raise ValueError(f"Pruned stage checksum changed before export: {model_path}")
+    state_path = directory / "state_dict.pt"
+    metadata_path = directory / "weights_metadata.json"
+    if not state_path.exists():
+        _save_payload(state_path, model.state_dict())
+    state_sha = _file_hash(state_path)
+    metadata = {
+        "status": "complete",
+        "order": "quant_then_pruning",
+        "pruning_method": descriptor["pruning_method"],
+        "quantization_method": descriptor["quantization_method"],
+        "model_file": str(model_path.relative_to(cache_root)),
+        "model_sha256": model_sha,
+        "state_dict_file": str(state_path.relative_to(cache_root)),
+        "state_dict_sha256": state_sha,
+        "model_file_format": "stage payload containing model and RNG state",
+    }
+    if metadata_path.is_file():
+        existing = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if existing != metadata:
+            raise ValueError(f"Existing pruned-weight metadata mismatch: {metadata_path}")
+    else:
+        _atomic_json(metadata_path, metadata)
+    return {
+        **metadata,
+        "metadata_file": str(metadata_path.relative_to(cache_root)),
+    }
+
+
 def _experiment(model, baseline, order, pruning_method, quant_method, images, optimization_images, tokens,
                 loader, device, config, cache_root, common_manifest, code_fingerprint,
-                main_quant_method=None):
+                main_quant_method=None, save_pruned_weights=False, copy_main_quant_model=True):
+    quant_only = pruning_method is None
+    if quant_only and order != "quant_then_pruning":
+        raise ValueError("quant-only evaluation requires quant_then_pruning")
     shared_quantization = (
         _shared_quantization_cache(
             cache_root, config, quant_method, common_manifest, code_fingerprint
@@ -943,7 +987,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         if order == "quant_then_pruning" else None
     )
     descriptor = {
-        "order": order,
+        "order": "quant_only" if quant_only else order,
         "pruning_method": pruning_method,
         "quantization_method": quant_method,
         "configuration": config,
@@ -954,13 +998,13 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         descriptor["shared_quantization_stage_id"] = shared_quantization["id"]
         descriptor["shared_quantization_stage_path"] = shared_quantization["path"]
     experiment_id = (
-        f"{order}-{pruning_method.lower()}-{quant_method.lower().replace('-', '')}-"
+        f"{'quant_only' if quant_only else order}-{(pruning_method or 'none').lower()}-{quant_method.lower().replace('-', '')}-"
         f"{_json_hash(descriptor)[:12]}"
     )
     directory = Path(cache_root) / "experiments" / experiment_id
     directory.mkdir(parents=True, exist_ok=True)
     experiment_fingerprint = _json_hash(descriptor)
-    method_order = (
+    method_order = (("quantization", quant_method),) if quant_only else (
         (("pruning", pruning_method), ("quantization", quant_method))
         if order == "pruning_then_quant"
         else (("quantization", quant_method), ("pruning", pruning_method))
@@ -973,8 +1017,8 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     quantization_scopes = _quantization_scopes(quant_method)
     setting_scope = "patch, attention, MLP and projection weights"
     labels = {
-        "label": f"{order} / {pruning_method} + {quant_method}",
-        "pruning_method": pruning_method,
+        "label": f"quant_only / {quant_method}" if quant_only else f"{order} / {pruning_method} + {quant_method}",
+        "pruning_method": pruning_method or "none",
         "image_weight_setting": (
             f"W{config['weight_bits']} fake on {setting_scope}; FP32 parameter storage"
         ),
@@ -985,8 +1029,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         "activation_setting": (
             f"A{config['activation_bits']} fake; patch input A8; FP arithmetic"
         ),
-        "final_fake_quant_grid_status": _final_quantization_grid_status(
-            order, pruning_method, config["pruning_ratio"]
+        "final_fake_quant_grid_status": (
+            "verified on quantization grids" if quant_only else
+            _final_quantization_grid_status(order, pruning_method, config["pruning_ratio"])
         ),
         "calibration_subset_id": common_manifest["calibration_subset_id"],
         "optimization_subset_id": common_manifest["optimization_subset_id"],
@@ -1058,6 +1103,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                         quant_method,
                         config,
                         common_manifest,
+                        copy_model=copy_main_quant_model,
                     )
             continue
 
@@ -1137,6 +1183,8 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                 failure["main_quant_artifact"] = main_quant_artifact
             _atomic_json(directory / "experiment_result.json", failure)
             print(f"FAILED {labels['label']} at {kind}/{method}: {type(error).__name__}: {error}")
+            if isinstance(error, ReconstructionNonFiniteError):
+                raise
             return failure
 
         output_model.eval()
@@ -1170,6 +1218,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                     quant_method,
                     config,
                     common_manifest,
+                    copy_model=copy_main_quant_model,
                 )
 
     result = _metrics(
@@ -1183,6 +1232,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         labels,
     )
     result["experiment_id"] = experiment_id
+    result["quantization_method"] = quant_method
+    result["pruning_method"] = pruning_method
+    result["order"] = "quant_only" if quant_only else order
     if shared_quantization is not None:
         result["shared_quantization_stage"] = {
             "id": shared_quantization["id"],
@@ -1191,13 +1243,18 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         }
     if main_quant_artifact is not None:
         result["main_quant_artifact"] = main_quant_artifact
+    if save_pruned_weights and not quant_only and order == "quant_then_pruning":
+        result["pruned_weight_artifact"] = _save_pruned_weight_artifact(
+            cache_root, directory, current_model, previous_sha, descriptor
+        )
     result["Weight grid verification"] = verify_clip_weight_quantization(current_model, config["weight_bits"])
     result["Activation quantizer verification"] = verify_clip_activation_quantization(current_model, config["activation_bits"])
+    result["activation_scale_projection"] = getattr(current_model, "activation_scale_projection", None)
     result["Post-pruning quantization"] = (
         "CORP compensation, saved-grid weight requantization, then valid-set activation recalibration"
-        if order == "quant_then_pruning" and pruning_method == "CORP" and config["pruning_ratio"] > 0
+        if not quant_only and order == "quant_then_pruning" and pruning_method == "CORP" and config["pruning_ratio"] > 0
         else "valid-set activation recalibration after pruning"
-        if order == "quant_then_pruning" else "not applicable"
+        if not quant_only and order == "quant_then_pruning" else "not applicable"
     )
     result["resume_support"] = "completed-stage checkpoints only; optimizer-step resume is unavailable in method APIs"
     _atomic_json(directory / "experiment_result.json", {
@@ -1232,10 +1289,32 @@ def run_ordered_experiments(
     fima_rank=5,
     warmup=5,
     trials=20,
+    run_baseline_rtn=True,
+    quant_only_method=None,
+    evaluate_quant_only=False,
+    save_pruned_weights=False,
+    copy_main_quant_model=True,
+    stop_on_quant_failure=False,
 ):
     if order not in ("pruning_then_quant", "quant_then_pruning"):
         raise ValueError(f"Unsupported compression order: {order}")
     quantization_methods = {"APHQ-ViT", "FIMA-Q", "LS-ViT"}
+    for name, value in (
+        ("run_baseline_rtn", run_baseline_rtn),
+        ("evaluate_quant_only", evaluate_quant_only),
+        ("save_pruned_weights", save_pruned_weights),
+        ("copy_main_quant_model", copy_main_quant_model),
+        ("stop_on_quant_failure", stop_on_quant_failure),
+    ):
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be a bool")
+    if quant_only_method is not None:
+        if not isinstance(quant_only_method, str) or quant_only_method not in quantization_methods:
+            raise ValueError("quant_only_method must be None, APHQ-ViT, FIMA-Q, or LS-ViT")
+        if order != "quant_then_pruning":
+            raise ValueError("quant_only_method requires quant_then_pruning")
+    if evaluate_quant_only and quant_only_method is None:
+        raise ValueError("evaluate_quant_only requires quant_only_method")
     if main_quant_method is not None:
         if not isinstance(main_quant_method, str) or main_quant_method not in quantization_methods:
             raise ValueError(
@@ -1244,13 +1323,13 @@ def run_ordered_experiments(
         if order != "quant_then_pruning":
             raise ValueError("main_quant_method is supported only for quant_then_pruning")
     if selected_combinations is None:
-        selected_combinations = COMBINATIONS
+        selected_combinations = () if quant_only_method is not None else COMBINATIONS
     else:
         try:
             selected_combinations = tuple(selected_combinations)
         except TypeError as error:
             raise ValueError("selected_combinations must be a non-empty sequence of method pairs") from error
-        if not selected_combinations or any(
+        if (not selected_combinations and quant_only_method is None) or any(
             not isinstance(pair, (tuple, list)) or len(pair) != 2
             or any(not isinstance(name, str) for name in pair)
             for pair in selected_combinations
@@ -1267,7 +1346,7 @@ def run_ordered_experiments(
     if main_quant_method is not None and not any(
         quant_method == main_quant_method
         for _, quant_method in selected_combinations
-    ):
+    ) and quant_only_method != main_quant_method:
         raise ValueError("main_quant_method must be included in selected_combinations")
     project_root = Path(project_root).expanduser().resolve()
     cache_root = Path(cache_root).expanduser().resolve()
@@ -1340,6 +1419,12 @@ def run_ordered_experiments(
         "weight_bits": weight_bits,
         "activation_bits": activation_bits,
         "main_quant_method": main_quant_method,
+        "run_baseline_rtn": run_baseline_rtn,
+        "quant_only_method": quant_only_method,
+        "evaluate_quant_only": evaluate_quant_only,
+        "save_pruned_weights": save_pruned_weights,
+        "copy_main_quant_model": copy_main_quant_model,
+        "stop_on_quant_failure": stop_on_quant_failure,
         "quant_iterations": quant_iterations,
         "selected_combinations": [list(pair) for pair in selected_combinations],
         "snapvit_evolution_steps": snapvit_evolution_steps,
@@ -1419,37 +1504,47 @@ def run_ordered_experiments(
         "optimization_subset_id": subset_manifest["optimization_id"],
         "evaluation_subset_id": subset_manifest["evaluation_id"],
     }
-    baseline_result = _metrics(
-        baseline,
-        baseline,
-        evaluation_loader,
-        tokens,
-        device,
-        config,
-        cache_root,
-        baseline_labels,
-    )
-    results = [baseline_result]
-    rtn = quantize_rtn(
-        baseline, weight_bits=weight_bits, activation_bits=activation_bits,
-        calibration_images=calibration_images, calibration_tokens=tokens,
-    ).eval()
-    rtn_labels = {
-        **baseline_labels,
-        "label": "RTN",
-        "image_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
-        "text_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
-        "activation_setting": f"A{activation_bits} min-max fake; patch input A8; FP arithmetic",
-        "quantization_module_scope": _quantization_scopes("FIMA-Q"),
-        "final_fake_quant_grid_status": "verified on saved RTN grids",
-    }
-    rtn_result = _metrics(
-        rtn, baseline, evaluation_loader, tokens, device, config, cache_root, rtn_labels,
-    )
-    rtn_result["Weight grid verification"] = verify_clip_weight_quantization(rtn, weight_bits)
-    rtn_result["Activation quantizer verification"] = verify_clip_activation_quantization(rtn, activation_bits)
-    results.append(rtn_result)
-    del rtn
+    results = []
+    if run_baseline_rtn:
+        baseline_result = _metrics(
+            baseline, baseline, evaluation_loader, tokens, device, config, cache_root,
+            baseline_labels,
+        )
+        results.append(baseline_result)
+        rtn = quantize_rtn(
+            baseline, weight_bits=weight_bits, activation_bits=activation_bits,
+            calibration_images=calibration_images, calibration_tokens=tokens,
+        ).eval()
+        rtn_labels = {
+            **baseline_labels,
+            "label": "RTN",
+            "image_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
+            "text_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
+            "activation_setting": f"A{activation_bits} min-max fake; patch input A8; FP arithmetic",
+            "quantization_module_scope": _quantization_scopes("FIMA-Q"),
+            "final_fake_quant_grid_status": "verified on saved RTN grids",
+        }
+        rtn_result = _metrics(
+            rtn, baseline, evaluation_loader, tokens, device, config, cache_root, rtn_labels,
+        )
+        rtn_result["Weight grid verification"] = verify_clip_weight_quantization(rtn, weight_bits)
+        rtn_result["Activation quantizer verification"] = verify_clip_activation_quantization(rtn, activation_bits)
+        results.append(rtn_result)
+        del rtn
+    else:
+        print("Skipping Original and RTN evaluation; the original model remains the reference.")
+    if quant_only_method is not None and (evaluate_quant_only or not selected_combinations):
+        result = _experiment(
+            baseline, baseline, order, None, quant_only_method, calibration_images,
+            optimization_images, tokens, evaluation_loader, device, config, cache_root,
+            common_manifest, code_fingerprint, main_quant_method,
+            copy_main_quant_model=copy_main_quant_model,
+        )
+        results.append(result)
+        if result.get("status") != "complete":
+            raise RuntimeError(f"Quant-only evaluation failed; pruning will not retry quantization: {result}")
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
     for pruning_method, quant_method in selected_combinations:
         if order == "pruning_then_quant" and (pruning_method, quant_method) == ("APoZ", "APHQ-ViT"):
             continue
@@ -1469,8 +1564,13 @@ def run_ordered_experiments(
             common_manifest,
             code_fingerprint,
             main_quant_method,
+            save_pruned_weights=save_pruned_weights,
+            copy_main_quant_model=copy_main_quant_model,
         )
         results.append(result)
+        if (stop_on_quant_failure and result.get("status") == "failed"
+                and result.get("failed_stage") == 1 and order == "quant_then_pruning"):
+            raise RuntimeError(f"Shared quantization failed; remaining combinations will not retry it: {result}")
         if device.type == "cuda":
             torch.cuda.empty_cache()
 

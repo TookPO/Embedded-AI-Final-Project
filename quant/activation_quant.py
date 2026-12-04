@@ -513,6 +513,7 @@ def _activation_tensor_summary(values):
     finite_max = finite.amax().item() if finite.numel() else None
     return (
         f"min={values.amin().item()}, max={values.amax().item()}, "
+        f"mean={values.float().mean().item()}, std={values.float().std(unbiased=False).item()}, "
         f"finite_min={finite_min}, finite_max={finite_max}, "
         f"nan_count={torch.isnan(values).sum().item()}, "
         f"inf_count={torch.isinf(values).sum().item()}, "
@@ -521,9 +522,63 @@ def _activation_tensor_summary(values):
     )
 
 
+class ReconstructionNonFiniteError(RuntimeError):
+    """A non-finite reconstruction value must stop the entire run."""
+
+
+class ActivationScaleNonFiniteError(ReconstructionNonFiniteError):
+    """A non-finite scale/gradient must stop the run, not skip a combination."""
+
+
+def reconstruction_failure(
+    name, *, phase, iteration, loss=None, inputs=None,
+    weight_parameters=(), activation_parameters=(), gradients_available=False,
+):
+    def gradient_norm(parameters):
+        if not gradients_available:
+            return "unavailable (current backward not completed)"
+        gradients = [parameter.grad.detach().double().square().sum()
+                     for parameter in parameters if parameter.grad is not None]
+        return (
+            torch.stack(gradients).sum().sqrt().item()
+            if gradients else "unavailable (no current gradient)"
+        )
+
+    loss_value = "unavailable (loss not computed)" if loss is None else loss.detach().item()
+    input_summary = "unavailable" if inputs is None else (
+        f"shape={tuple(inputs.shape)}, {_activation_tensor_summary(inputs)}"
+    )
+    print(
+        f"Activation failure: {name}, phase={phase}, iteration={iteration}, "
+        f"loss={loss_value}, weight_gradient_norm={gradient_norm(weight_parameters)}, "
+        f"activation_gradient_norm={gradient_norm(activation_parameters)}, "
+        f"input: {input_summary}",
+        flush=True,
+    )
+
+
+@torch.no_grad()
+def check_reconstruction_finite(
+    named_values, *, name, phase, iteration, loss=None, inputs=None,
+    weight_parameters=(), activation_parameters=(), gradients_available=False,
+):
+    for value_name, value in named_values:
+        if not torch.isfinite(value).all().item():
+            reconstruction_failure(
+                name, phase=phase, iteration=iteration, loss=loss, inputs=inputs,
+                weight_parameters=weight_parameters, activation_parameters=activation_parameters,
+                gradients_available=gradients_available,
+            )
+            raise ReconstructionNonFiniteError(
+                f"{name}: non-finite {value_name} (phase={phase}, iteration={iteration}; "
+                f"{_activation_tensor_summary(value)})"
+            )
+
+
 @torch.no_grad()
 def check_activation_quantizer_state(
     named_quantizers, *, phase, iteration=None, check_gradients=False,
+    loss=None, inputs=None, weight_parameters=(),
 ):
     """Diagnose invalid scales without changing the released optimization rule.
 
@@ -532,6 +587,16 @@ def check_activation_quantizer_state(
     https://github.com/hhh7748/LS-ViT/blob/a51a2f201c526fcab6b0bcde6b674b8b5001af59/utils/block_recon.py
     """
     named_quantizers = tuple(named_quantizers)
+    weight_parameters = tuple(weight_parameters)
+    if check_gradients:
+        check_reconstruction_finite(
+            [(f"weight gradient {index}", parameter.grad)
+             for index, parameter in enumerate(weight_parameters) if parameter.grad is not None],
+            name="weight rounding", phase=phase, iteration=iteration, loss=loss, inputs=inputs,
+            weight_parameters=weight_parameters,
+            activation_parameters=[module.scale for _, module in named_quantizers],
+            gradients_available=True,
+        )
     if not named_quantizers:
         return
     scales = torch.cat([quantizer.scale.detach().reshape(-1) for _, quantizer in named_quantizers])
@@ -545,21 +610,120 @@ def check_activation_quantizer_state(
         valid_checks.append(torch.isfinite(torch.cat(gradients)).all())
     if torch.stack(valid_checks).all().item():
         return
+    nonpositive_error = None
     for name, quantizer in named_quantizers:
         scale = quantizer.scale.detach()
-        gradient = quantizer.scale.grad
+        gradient = quantizer.scale.grad if check_gradients else None
         invalid_scale = not (torch.isfinite(scale) & (scale > 0)).all().item()
         invalid_gradient = (
             check_gradients and gradient is not None
             and not torch.isfinite(gradient).all().item()
         )
         if invalid_scale or invalid_gradient:
-            gradient_summary = "None" if gradient is None else _activation_tensor_summary(gradient)
-            raise ValueError(
+            gradient_summary = (
+                "unavailable" if gradient is None else _activation_tensor_summary(gradient)
+            )
+            nonfinite = not torch.isfinite(scale).all().item() or invalid_gradient
+            if nonfinite:
+                reconstruction_failure(
+                    name, phase=phase, iteration=iteration, loss=loss, inputs=inputs,
+                    weight_parameters=weight_parameters,
+                    activation_parameters=[module.scale for _, module in named_quantizers],
+                    gradients_available=check_gradients,
+                )
+            error_type = ActivationScaleNonFiniteError if nonfinite else ValueError
+            error = error_type(
                 f"{name} has an invalid activation {'scale' if invalid_scale else 'scale gradient'} "
                 f"(phase={phase}, iteration={iteration}; "
+                f"scale_gradient_norm={'unavailable' if gradient is None else gradient.detach().double().norm().item()}; "
                 f"scale: {_activation_tensor_summary(scale)}; gradient: {gradient_summary})"
             )
+            if nonfinite:
+                raise error
+            if nonpositive_error is None:
+                nonpositive_error = error
+    if nonpositive_error is not None:
+        raise nonpositive_error
+
+
+@torch.no_grad()
+def project_activation_scales(
+    model, named_quantizers, *, phase, iteration, loss, inputs, weight_parameters=(),
+):
+    """User-selected post-Adam projection; the released forward is unchanged."""
+    named_quantizers = tuple(named_quantizers)
+    # Reject non-finite values in every quantizer before projecting any scale.
+    for name, quantizer in named_quantizers:
+        if not torch.isfinite(quantizer.scale).all().item():
+            reconstruction_failure(
+                name, phase=phase, iteration=iteration, loss=loss, inputs=inputs,
+                weight_parameters=weight_parameters,
+                activation_parameters=[module.scale for _, module in named_quantizers],
+                gradients_available=True,
+            )
+            gradient = quantizer.scale.grad
+            raise ActivationScaleNonFiniteError(
+                f"{name}: non-finite activation scale (phase={phase}, iteration={iteration}; "
+                f"scale: {_activation_tensor_summary(quantizer.scale)}; "
+                f"scale_gradient_norm={None if gradient is None else gradient.detach().double().norm().item()})"
+            )
+    summary = model.activation_scale_projection
+    for name, quantizer in named_quantizers:
+        violations = (quantizer.scale < summary["lower_bound"]).sum().item()
+        if violations:
+            minimum = quantizer.scale.amin().item()
+            print(
+                f"Activation scale projection: {name}, phase={phase}, iteration={iteration}, "
+                f"pre_clamp_min={minimum}, violation_count={violations}",
+                flush=True,
+            )
+            record = summary["quantizers"][name]
+            record["intervention_count"] += 1
+            record["projected_element_count"] += violations
+            record["minimum_before_projection"] = (
+                minimum if record["minimum_before_projection"] is None
+                else min(record["minimum_before_projection"], minimum)
+            )
+            quantizer.scale.data.clamp_(min=summary["lower_bound"])
+
+
+def summarize_activation_scale_projection(model, method):
+    summary = model.activation_scale_projection
+    summary["method"] = method
+    print(f"{method}: activation scale projection summary (lower_bound={summary['lower_bound']})")
+    for name, record in summary["quantizers"].items():
+        record["projection_effect"] = (
+            "this projection did not alter updates (0 interventions)"
+            if record["intervention_count"] == 0 else "post-step projection applied"
+        )
+        print(f"  {name}: {record}", flush=True)
+    summary["total_interventions"] = sum(
+        record["intervention_count"] for record in summary["quantizers"].values()
+    )
+    if summary["total_interventions"] == 0:
+        print(
+            "No projection interventions: this projection did not alter updates; "
+            "this does not establish equivalence to the full official implementation.",
+            flush=True,
+        )
+
+
+def _initialize_activation_scale_projection(model):
+    model.activation_scale_projection = {
+        "lower_bound": 1e-4,
+        "policy": "user-selected finite-first post-optimizer projection; not in released reconstruction",
+        "quantizers": {
+            name: {
+                "initial_min": module.scale.amin().item(),
+                "initial_max": module.scale.amax().item(),
+                "intervention_count": 0,
+                "projected_element_count": 0,
+                "minimum_before_projection": None,
+            }
+            for name, module in model.named_modules()
+            if isinstance(module, AffineActivationQuantizer)
+        },
+    }
 
 
 class AffineActivationQuantizer(nn.Module):
@@ -1165,6 +1329,7 @@ def prepare_clip_quantization(model, image_batches, tokens, weight_bits, activat
          if isinstance(module, AffineActivationQuantizer)),
         phase="post_calibration",
     )
+    _initialize_activation_scale_projection(model)
     for module in model.modules():
         if isinstance(module, AffineActivationQuantizer):
             module.enabled = False
@@ -1179,10 +1344,24 @@ def reconstruct_clip_projection(
     """Adapt the released head KL reconstruction to CLIP's normalized embeddings."""
     if encoder not in ("image", "text"):
         raise ValueError("encoder must be image or text")
-    def normalize(features):
+    activation_name = (
+        "visual.projection_input_quantizer" if encoder == "image"
+        else "text_projection_input_quantizer"
+    )
+
+    def normalize(features, *, phase="projection_reference_normalization", iteration=0, inputs=None):
         features = features.float()
         norms = features.norm(dim=-1, keepdim=True)
-        if not torch.isfinite(norms).all().item() or (norms <= 0).any().item():
+        check_reconstruction_finite(
+            [("embedding", features), ("embedding norm", norms)],
+            name=activation_name, phase=phase, iteration=iteration,
+            inputs=features if inputs is None else inputs,
+        )
+        if (norms <= 0).any().item():
+            reconstruction_failure(
+                activation_name, phase=phase, iteration=iteration,
+                inputs=features if inputs is None else inputs,
+            )
             raise ValueError("CLIP projection produced a zero or non-finite embedding")
         return features / norms
 
@@ -1237,11 +1416,9 @@ def reconstruct_clip_projection(
     activation.enabled = True
     activation.qdrop_enabled = True
     activation.scale.requires_grad_(True)
-    activation_name = (
-        "visual.projection_input_quantizer" if encoder == "image"
-        else "text_projection_input_quantizer"
-    )
     named_activations = [(activation_name, activation)]
+    if not hasattr(model, "activation_scale_projection"):
+        _initialize_activation_scale_projection(model)
     check_activation_quantizer_state(named_activations, phase="projection_initialization")
     weight_optimizer = torch.optim.Adam([rounder.alpha], lr=learning_rate)
     activation_optimizer = torch.optim.Adam([activation.scale], lr=4e-5)
@@ -1262,7 +1439,10 @@ def reconstruct_clip_projection(
         mixed = torch.where(torch.rand_like(quantized) < 0.5, quantized, raw)
         mixed = activation(mixed)
         projected = mixed @ rounder().transpose(0, 1).to(mixed.dtype)
-        normalized = normalize(projected)
+        normalized = normalize(
+            projected, phase="projection_embedding_normalization", iteration=step + 1,
+            inputs=mixed,
+        )
         if encoder == "image":
             student_logits = student_scale * normalized @ teacher_text.t()
         else:
@@ -1272,10 +1452,20 @@ def reconstruct_clip_projection(
             F.log_softmax(student_logits, dim=-1), F.softmax(teacher_logits, dim=-1),
             reduction="batchmean",
         )
+        check_reconstruction_finite(
+            [("KL reconstruction loss", reconstruction)],
+            name=activation_name, phase="projection_KL_normalization", iteration=step + 1,
+            loss=reconstruction, inputs=mixed, weight_parameters=[rounder.alpha],
+            activation_parameters=[activation.scale],
+        )
         if normalize_loss:
             if initial_loss is None:
                 initial_loss = reconstruction.detach()
-                if not torch.isfinite(initial_loss).item() or initial_loss.item() <= 0:
+                if initial_loss.item() <= 0:
+                    reconstruction_failure(
+                        activation_name, phase="projection_KL_normalization", iteration=step + 1,
+                        loss=initial_loss, inputs=mixed,
+                    )
                     raise ValueError("Projection KL normalization is invalid")
             reconstruction = reconstruction * (2 / initial_loss)
         loss = reconstruction
@@ -1285,27 +1475,37 @@ def reconstruct_clip_projection(
             beta = beta_start + (beta_end - beta_start) * decay
             rounding = rounder.rounding()
             loss = loss + regularization * (1 - (2 * rounding - 1).abs().pow(beta)).sum()
-        if not torch.isfinite(loss).item():
-            raise ValueError(
-                f"{activation_name}: projection reconstruction loss is non-finite "
-                f"(phase=projection_loss, iteration={step + 1})"
-            )
+        check_reconstruction_finite(
+            [("reconstruction loss", loss)],
+            name=activation_name, phase="projection_loss", iteration=step + 1,
+            loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
+            activation_parameters=[activation.scale],
+        )
         weight_optimizer.zero_grad(set_to_none=True)
         activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
         check_activation_quantizer_state(
             named_activations, phase="projection_backward", iteration=step + 1,
             check_gradients=True,
+            loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
         )
         weight_optimizer.step()
         activation_optimizer.step()
-        check_activation_quantizer_state(
-            named_activations, phase="projection_optimizer_step", iteration=step + 1,
+        project_activation_scales(
+            model, named_activations, phase="projection_optimizer_step", iteration=step + 1,
+            loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
         )
         scheduler.step()
     activation.qdrop_enabled = False
     with torch.no_grad():
-        weight.copy_(rounder(hard=True).transpose(0, 1).to(weight.dtype))
+        value = rounder(hard=True).transpose(0, 1).to(weight.dtype)
+        check_reconstruction_finite(
+            [("quantized weight", value)],
+            name=activation_name, phase="projection_weight_materialization", iteration=iterations,
+            loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
+            activation_parameters=[activation.scale], gradients_available=True,
+        )
+        weight.copy_(value)
     setattr(owner, parameter_name + "_quantization_grid", WeightQuantizationGrid(
         weight_bits, rounder.scale.transpose(0, 1), rounder.zero_point.transpose(0, 1)
     ))

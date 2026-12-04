@@ -15,7 +15,10 @@ from quant.activation_quant import (
     LearnedWeightQuantizer,
     WeightQuantizationGrid,
     check_activation_quantizer_state,
+    check_reconstruction_finite,
     prepare_clip_quantization,
+    project_activation_scales,
+    summarize_activation_scale_projection,
     reconstruct_clip_projection,
     temporary_reference_image_encoder,
     verify_clip_activation_quantization,
@@ -311,6 +314,13 @@ def _reconstruct_block(
             diagonal,
             rank_one,
         )
+        check_reconstruction_finite(
+            [("diagonal loss", diagonal_loss), ("rank-one loss", rank_one_loss)],
+            name=block_name, phase="LS-ViT/loss_components", iteration=step + 1,
+            loss=diagonal_loss + rank_one_loss, inputs=x,
+            weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
+            activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+        )
         if initial_diagonal is None:
             initial_diagonal = diagonal_loss.detach()
             initial_rank_one = rank_one_loss.detach()
@@ -331,11 +341,13 @@ def _reconstruct_block(
                 ).sum()
             loss = loss + regularization_weight * rounding_loss
 
-        if not torch.isfinite(loss).item():
-            raise ValueError(
-                f"{block_name}: non-finite LS-ViT reconstruction loss "
-                f"(phase=LS-ViT/reconstruction_loss, iteration={step + 1})"
-            )
+        check_reconstruction_finite(
+            [("reconstruction loss", loss)],
+            name=block_name, phase="LS-ViT/reconstruction_loss", iteration=step + 1,
+            loss=loss, inputs=x,
+            weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
+            activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+        )
         optimizer.zero_grad(set_to_none=True)
         if activation_optimizer is not None:
             activation_optimizer.zero_grad(set_to_none=True)
@@ -343,12 +355,16 @@ def _reconstruct_block(
         check_activation_quantizer_state(
             named_activations, phase="LS-ViT/backward", iteration=step + 1,
             check_gradients=True,
+            loss=loss, inputs=x,
+            weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
         )
         optimizer.step()
         if activation_optimizer is not None:
             activation_optimizer.step()
-            check_activation_quantizer_state(
-                named_activations, phase="LS-ViT/activation_optimizer_step", iteration=step + 1,
+            project_activation_scales(
+                model, named_activations, phase="LS-ViT/activation_optimizer_step", iteration=step + 1,
+                loss=loss, inputs=x,
+                weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
             )
             activation_scheduler.step()
 
@@ -358,8 +374,14 @@ def _reconstruct_block(
         for name, quantizer in quantizers.items():
             parameter = dict(block.named_parameters())[name]
             value = quantizer(hard=True).to(dtype=parameter.dtype)
-            if not torch.isfinite(value).all().item():
-                raise ValueError("LS-ViT weights overflow the original parameter dtype")
+            check_reconstruction_finite(
+                [("quantized weight", value)],
+                name=f"{block_name}.{name}", phase="LS-ViT/weight_materialization",
+                iteration=iterations, loss=loss, inputs=x,
+                weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
+                activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+                gradients_available=True,
+            )
             parameter.copy_(value)
             if weight_grids is not None:
                 parts = name.split(".")
@@ -544,4 +566,5 @@ def quantize_ls_vit(
     if weight_grids is not None:
         verify_clip_activation_quantization(result, activation_bits)
         verify_clip_weight_quantization(result, weight_bits)
+        summarize_activation_scale_projection(result, "LS-ViT")
     return result

@@ -7,3 +7,4 @@ __pycache__/
 /caching/runs/
 .DS_Store
 .pytest_cache/
+*.zip

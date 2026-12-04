@@ -15,7 +15,10 @@ from quant.activation_quant import (
     LearnedWeightQuantizer,
     WeightQuantizationGrid,
     check_activation_quantizer_state,
+    check_reconstruction_finite,
     prepare_clip_quantization,
+    project_activation_scales,
+    summarize_activation_scale_projection,
     reconstruct_clip_projection,
     temporary_reference_image_encoder,
     verify_clip_activation_quantization,
@@ -95,7 +98,10 @@ def dplr_fim_loss(
     return rank_weight * rank_loss + (1 - rank_weight) * diagonal_loss
 
 
-def _official_dplr_fim_components(prediction, target, reference_deltas, reference_gradients, *, damping=0.0):
+def _official_dplr_fim_components(
+    prediction, target, reference_deltas, reference_gradients, *, damping=0.0,
+    failure_context=None,
+):
     """Compute the released FIMA-Q DPLR and diagonal reconstruction terms."""
     if prediction.shape != target.shape or prediction.ndim < 2:
         raise ValueError("Prediction and target must have matching [samples, ...] shapes")
@@ -106,8 +112,14 @@ def _official_dplr_fim_components(prediction, target, reference_deltas, referenc
     gradients = reference_gradients.to(errors).abs()
     if errors.shape[1] != deltas.shape[1] or deltas.shape[0] == 0:
         raise ValueError("Fisher basis dimensions do not match the block output")
-    if not all(torch.isfinite(value).all().item() for value in (errors, deltas, gradients)):
-        raise ValueError("FIMA-Q inputs must be finite")
+    context = failure_context if failure_context is not None else {
+        "name": "FIMA-Q", "phase": "FIMA-Q/loss_components", "iteration": None,
+        "inputs": prediction,
+    }
+    check_reconstruction_finite(
+        [("prediction error", errors), ("Fisher delta", deltas), ("Fisher gradient", gradients)],
+        **context,
+    )
     # Released implementation: A = |prediction-target| @ |grad|^T, B = delta @ delta^T.
     gram = deltas @ deltas.transpose(0, 1)
     if damping:
@@ -116,8 +128,10 @@ def _official_dplr_fim_components(prediction, target, reference_deltas, referenc
     projection = errors @ gradients.transpose(0, 1)
     low_rank = ((projection @ inverse) * projection).sum(dim=-1).mean()
     diagonal = (errors.square() * gradients.mean(dim=0)).mean()
-    if not torch.isfinite(low_rank).item() or not torch.isfinite(diagonal).item():
-        raise ValueError("FIMA-Q released reconstruction loss is non-finite")
+    check_reconstruction_finite(
+        [("rank loss", low_rank), ("diagonal loss", diagonal)],
+        loss=low_rank + diagonal, **context,
+    )
     return low_rank, diagonal
 
 
@@ -388,6 +402,12 @@ def _reconstruct_block(
             torch.stack(basis_deltas).to(device),
             torch.stack(basis_gradients).to(device),
             damping=damping,
+            failure_context={
+                "name": block_name, "phase": "FIMA-Q/loss_components", "iteration": step + 1,
+                "inputs": x,
+                "weight_parameters": [quantizer.alpha for quantizer in quantizers.values()],
+                "activation_parameters": [quantizer.scale for quantizer in activation_quantizers],
+            },
         )
         if initial_rank_loss is None or updated_fisher:
             initial_rank_loss = rank_loss.detach()
@@ -410,11 +430,13 @@ def _reconstruct_block(
                 ).sum()
             loss = loss + regularization_weight * rounding_loss
 
-        if not torch.isfinite(loss).item():
-            raise ValueError(
-                f"{block_name}: non-finite FIMA-Q reconstruction loss "
-                f"(phase=FIMA-Q/reconstruction_loss, iteration={step + 1})"
-            )
+        check_reconstruction_finite(
+            [("reconstruction loss", loss)],
+            name=block_name, phase="FIMA-Q/reconstruction_loss", iteration=step + 1,
+            loss=loss, inputs=x,
+            weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
+            activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+        )
         optimizer.zero_grad(set_to_none=True)
         if activation_optimizer is not None:
             activation_optimizer.zero_grad(set_to_none=True)
@@ -422,12 +444,16 @@ def _reconstruct_block(
         check_activation_quantizer_state(
             named_activations, phase="FIMA-Q/backward", iteration=step + 1,
             check_gradients=True,
+            loss=loss, inputs=x,
+            weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
         )
         optimizer.step()
         if activation_optimizer is not None:
             activation_optimizer.step()
-            check_activation_quantizer_state(
-                named_activations, phase="FIMA-Q/activation_optimizer_step", iteration=step + 1,
+            project_activation_scales(
+                model, named_activations, phase="FIMA-Q/activation_optimizer_step", iteration=step + 1,
+                loss=loss, inputs=x,
+                weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
             )
             activation_scheduler.step()
 
@@ -437,8 +463,14 @@ def _reconstruct_block(
         for name, quantizer in quantizers.items():
             parameter = dict(block.named_parameters())[name]
             value = quantizer(hard=True).to(dtype=parameter.dtype)
-            if not torch.isfinite(value).all().item():
-                raise ValueError("FIMA-Q weights overflow the original parameter dtype")
+            check_reconstruction_finite(
+                [("quantized weight", value)],
+                name=f"{block_name}.{name}", phase="FIMA-Q/weight_materialization",
+                iteration=iterations, loss=loss, inputs=x,
+                weight_parameters=[quantizer.alpha for quantizer in quantizers.values()],
+                activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+                gradients_available=True,
+            )
             parameter.copy_(value)
             if weight_grids is not None:
                 parts = name.split(".")
@@ -648,4 +680,5 @@ def quantize_fima_q(
     if weight_grids is not None:
         verify_clip_activation_quantization(result, activation_bits)
         verify_clip_weight_quantization(result, weight_bits)
+        summarize_activation_scale_projection(result, "FIMA-Q")
     return result

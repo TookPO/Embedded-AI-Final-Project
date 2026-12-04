@@ -14,7 +14,12 @@ from quant.activation_quant import (
     AffineActivationQuantizer,
     LearnedWeightQuantizer,
     WeightQuantizationGrid,
+    check_activation_quantizer_state,
+    check_reconstruction_finite,
     prepare_clip_quantization,
+    project_activation_scales,
+    reconstruction_failure,
+    summarize_activation_scale_projection,
     reconstruct_clip_projection,
     temporary_reference_image_encoder,
     verify_clip_activation_quantization,
@@ -629,10 +634,11 @@ def _reconstruct_aphq_quantized_block(
         ).to(device)
         for name, weight in weight_map.items()
     }
-    activation_quantizers = [
-        module for module in block.modules()
+    named_activations = [
+        (f"{block_name}.{name}", module) for name, module in block.named_modules()
         if isinstance(module, AffineActivationQuantizer)
     ]
+    activation_quantizers = [module for _, module in named_activations]
     if not activation_quantizers:
         raise ValueError(f"{block_name} has no calibrated activation quantizers")
     for quantizer in activation_quantizers:
@@ -652,6 +658,11 @@ def _reconstruct_aphq_quantized_block(
     dtypes = {name: parameter.dtype for name, parameter in block.named_parameters()}
     sample_count = inputs.shape[sample_dim]
     initial_loss = None
+    check_reconstruction_finite(
+        [("importance", importance)],
+        name=block_name, phase="APHQ-ViT/reconstruction_inputs", iteration=0,
+        inputs=inputs,
+    )
     for step in range(iterations):
         indices = torch.randperm(sample_count)[:min(batch_size, sample_count)]
         quantized_input = inputs.index_select(sample_dim, indices).to(device)
@@ -664,9 +675,20 @@ def _reconstruct_aphq_quantized_block(
         }
         prediction = functional_call(block, overrides, (mixed,))
         reconstruction = aph_weighted_loss(prediction.float(), target.float(), importance)
+        check_reconstruction_finite(
+            [("reconstruction loss", reconstruction)],
+            name=block_name, phase="APHQ-ViT/reconstruction_normalization", iteration=step + 1,
+            loss=reconstruction, inputs=mixed,
+            weight_parameters=[quantizer.alpha for quantizer in weight_quantizers.values()],
+            activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+        )
         if initial_loss is None:
             initial_loss = reconstruction.detach()
-            if not torch.isfinite(initial_loss).item() or initial_loss.item() <= 0:
+            if initial_loss.item() <= 0:
+                reconstruction_failure(
+                    block_name, phase="APHQ-ViT/reconstruction_normalization", iteration=step + 1,
+                    loss=initial_loss, inputs=mixed,
+                )
                 raise ValueError(f"{block_name} APHQ reconstruction normalization is invalid")
         loss = reconstruction * (2 / initial_loss)
         progress = step / max(iterations - 1, 1)
@@ -676,13 +698,28 @@ def _reconstruct_aphq_quantized_block(
             for quantizer in weight_quantizers.values():
                 rounding = quantizer.rounding()
                 loss = loss + regularization * (1 - (2 * rounding - 1).abs().pow(beta)).sum()
-        if not torch.isfinite(loss).item():
-            raise ValueError(f"{block_name} APHQ reconstruction loss is non-finite")
+        check_reconstruction_finite(
+            [("reconstruction loss", loss)],
+            name=block_name, phase="APHQ-ViT/reconstruction_loss", iteration=step + 1,
+            loss=loss, inputs=mixed,
+            weight_parameters=[quantizer.alpha for quantizer in weight_quantizers.values()],
+            activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+        )
         weight_optimizer.zero_grad(set_to_none=True)
         activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        check_activation_quantizer_state(
+            named_activations, phase="APHQ-ViT/backward", iteration=step + 1,
+            check_gradients=True, loss=loss, inputs=mixed,
+            weight_parameters=[quantizer.alpha for quantizer in weight_quantizers.values()],
+        )
         weight_optimizer.step()
         activation_optimizer.step()
+        project_activation_scales(
+            model, named_activations, phase="APHQ-ViT/activation_optimizer_step", iteration=step + 1,
+            loss=loss, inputs=mixed,
+            weight_parameters=[quantizer.alpha for quantizer in weight_quantizers.values()],
+        )
         activation_scheduler.step()
     for quantizer in activation_quantizers:
         quantizer.qdrop_enabled = False
@@ -690,8 +727,14 @@ def _reconstruct_aphq_quantized_block(
         for name, quantizer in weight_quantizers.items():
             parameter = dict(block.named_parameters())[name]
             value = quantizer(hard=True).to(dtype=parameter.dtype)
-            if not torch.isfinite(value).all().item():
-                raise ValueError(f"{block_name}.{name} has non-finite quantized weights")
+            check_reconstruction_finite(
+                [("quantized weight", value)],
+                name=f"{block_name}.{name}", phase="APHQ-ViT/weight_materialization",
+                iteration=iterations, loss=loss, inputs=mixed,
+                weight_parameters=[quantizer.alpha for quantizer in weight_quantizers.values()],
+                activation_parameters=[quantizer.scale for quantizer in activation_quantizers],
+                gradients_available=True,
+            )
             parameter.copy_(value)
             parts = name.split(".")
             owner = block.get_submodule(".".join(parts[:-1])) if len(parts) > 1 else block
@@ -855,6 +898,7 @@ def quantize_aphq_vit(
             )
         verify_clip_activation_quantization(result, activation_bits)
         verify_clip_weight_quantization(result, weight_bits)
+        summarize_activation_scale_projection(result, "APHQ-ViT")
         return result
     if quantize_image:
         _process_aphq_encoder(

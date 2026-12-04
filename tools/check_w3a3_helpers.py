@@ -1,7 +1,10 @@
 """Small Colab-only checks; run from the project root with python -m tools.check_w3a3_helpers."""
 
 import argparse
+from contextlib import redirect_stdout
 import inspect
+from io import StringIO
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -17,8 +20,12 @@ from quant.activation_quant import (
     AffineActivationQuantizer,
     CLIPQuantizedAttention,
     LearnedWeightQuantizer,
+    ReconstructionNonFiniteError,
     WeightQuantizationGrid,
+    _initialize_activation_scale_projection,
     check_activation_quantizer_state,
+    check_reconstruction_finite,
+    project_activation_scales,
     reparameterize_layernorm_linear,
     reconstruct_clip_projection,
     search_linear_quantization_parameters,
@@ -97,7 +104,7 @@ def check_activation_diagnostics(device):
             quantizer.scale.fill_(invalid)
         try:
             check_activation_quantizer_state(named, phase="inference_verification")
-        except ValueError as error:
+        except (RuntimeError, ValueError) as error:
             assert "scale:" in str(error) and "nan_count=" in str(error)
         else:
             raise AssertionError(f"Invalid scale {invalid} was not diagnosed")
@@ -108,12 +115,131 @@ def check_activation_diagnostics(device):
         check_activation_quantizer_state(
             named, phase="backward", iteration=7, check_gradients=True,
         )
-    except ValueError as error:
+    except RuntimeError as error:
         assert "scale gradient" in str(error) and "iteration=7" in str(error)
         assert "gradient:" in str(error)
     else:
         raise AssertionError("A non-finite scale gradient was not diagnosed")
     torch.testing.assert_close(quantizer.scale, original, rtol=0, atol=0)
+
+
+def check_activation_projection(device):
+    model = nn.Module()
+    model.first = AffineActivationQuantizer(
+        3, torch.tensor([0.01, 0.02, 0.03], device=device), torch.zeros(3, device=device),
+    )
+    model.second = AffineActivationQuantizer(
+        3, torch.tensor(0.01, device=device), torch.tensor(0.0, device=device),
+    )
+    _initialize_activation_scale_projection(model)
+    named = [("first", model.first), ("second", model.second)]
+    inputs = torch.ones(3, device=device)
+    loss = inputs.sum()
+    with torch.no_grad():
+        model.first.scale.copy_(torch.tensor([-0.01, 0.0, 0.03], device=device))
+    project_activation_scales(model, named, phase="test", iteration=1, loss=loss, inputs=inputs)
+    torch.testing.assert_close(
+        model.first.scale, torch.tensor([1e-4, 1e-4, 0.03], device=device), rtol=0, atol=0,
+    )
+    assert model.activation_scale_projection["quantizers"]["first"]["intervention_count"] == 1
+    assert model.activation_scale_projection["quantizers"]["first"]["projected_element_count"] == 2
+    project_activation_scales(model, named, phase="test", iteration=2, loss=loss, inputs=inputs)
+    assert model.activation_scale_projection["quantizers"]["first"]["intervention_count"] == 1
+    with torch.no_grad():
+        model.first.scale[0] = -0.02
+        model.second.scale.fill_(float("nan"))
+    try:
+        project_activation_scales(model, named, phase="test", iteration=3, loss=loss, inputs=inputs)
+    except RuntimeError as error:
+        assert "second" in str(error) and "iteration=3" in str(error)
+    else:
+        raise AssertionError("Non-finite scale was not rejected before projection")
+    assert model.first.scale[0].item() < 0
+    assert model.activation_scale_projection["quantizers"]["first"]["intervention_count"] == 1
+
+
+def check_nonfinite_reconstruction(device):
+    weight = nn.Parameter(torch.ones(1, device=device))
+    activation = nn.Parameter(torch.ones(1, device=device))
+    weight.grad = torch.full_like(weight, 123.0)
+    activation.grad = torch.full_like(activation, 456.0)
+    output = StringIO()
+    for phase in ("reconstruction_loss", "reconstruction_normalization"):
+        with redirect_stdout(output):
+            try:
+                loss = torch.tensor(float("nan"), device=device)
+                check_reconstruction_finite(
+                    [("loss", loss)], name="block", phase=phase, iteration=2,
+                    loss=loss, inputs=torch.ones(3, device=device),
+                    weight_parameters=[weight], activation_parameters=[activation],
+                )
+            except ReconstructionNonFiniteError as error:
+                assert "iteration=2" in str(error) and phase in str(error)
+            else:
+                raise AssertionError("Non-finite loss/normalization did not raise a fatal error")
+    message = output.getvalue()
+    assert "weight_gradient_norm=unavailable" in message
+    assert "activation_gradient_norm=unavailable" in message
+    assert "nan_count=" in message and "std=" in message
+    assert "123.0" not in message and "456.0" not in message
+    weight.grad.fill_(float("inf"))
+    with redirect_stdout(StringIO()):
+        try:
+            check_activation_quantizer_state(
+                [], phase="backward", iteration=3, check_gradients=True,
+                loss=torch.ones((), device=device), inputs=torch.ones(3, device=device),
+                weight_parameters=[weight],
+            )
+        except ReconstructionNonFiniteError as error:
+            assert "weight gradient" in str(error) and "iteration=3" in str(error)
+        else:
+            raise AssertionError("Non-finite weight gradient did not stop reconstruction")
+
+
+def check_runner_nonfinite_stop(device):
+    config = {
+        "weight_bits": 3, "activation_bits": 3, "pruning_ratio": 0.1, "seed": 42,
+        "quantization_options": {"FIMA-Q": {}}, "pruning_options": {"SnapViT": {}},
+    }
+    manifest = {
+        key: "test" for key in (
+            "base_weights_fingerprint", "calibration_subset_id", "optimization_subset_id",
+            "evaluation_subset_id", "class_tokens_sha256",
+        )
+    }
+    error = ReconstructionNonFiniteError("test non-finite loss")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        shared = {
+            "id": "test-stage", "path": "quantized/test-stage",
+            "directory": root / "quantized" / "test-stage",
+            "model_path": root / "quantized" / "test-stage" / "stage_1.pt",
+            "metadata_path": root / "quantized" / "test-stage" / "stage_1.json",
+            "expected": {},
+        }
+        with patch.object(combination_runner, "_shared_quantization_cache", return_value=shared), \
+                patch.object(combination_runner, "_completed_stage", return_value=None), \
+                patch.object(combination_runner, "_run_quantizer", side_effect=error), \
+                patch.object(combination_runner, "_run_pruner") as pruner, \
+                redirect_stdout(StringIO()):
+            try:
+                combination_runner._experiment(
+                    model=None, baseline=None, order="quant_then_pruning",
+                    pruning_method="SnapViT", quant_method="FIMA-Q", images=(),
+                    optimization_images=(), tokens=None, loader=None, device=device,
+                    config=config, cache_root=root, common_manifest=manifest,
+                    code_fingerprint="test",
+                )
+            except ReconstructionNonFiniteError as caught:
+                assert caught is error
+            else:
+                raise AssertionError("Runner returned a failure instead of stopping the run")
+            pruner.assert_not_called()
+        failure_paths = list((root / "experiments").glob("*/experiment_result.json"))
+        assert len(failure_paths) == 1
+        failure = json.loads(failure_paths[0].read_text())
+        assert failure["status"] == "failed"
+        assert failure["error_type"] == "ReconstructionNonFiniteError"
 
 
 def check_grid_and_pruning(device):
@@ -284,6 +410,9 @@ def main():
     check_runner_quantizer_dispatch()
     check_attention(device)
     check_activation_diagnostics(device)
+    check_activation_projection(device)
+    check_nonfinite_reconstruction(device)
+    check_runner_nonfinite_stop(device)
     check_grid_and_pruning(device)
     check_calibration(device)
     check_reparameterization(device)
