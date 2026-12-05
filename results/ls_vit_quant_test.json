@@ -1,0 +1,1728 @@
+{
+  "Calibration subset ID": "a3e7935898ae8590b29efd2e5ca78ab25686c81fc931641c6cec299a5f1fb779",
+  "Dataset": "CINIC-10 test",
+  "Evaluation subset ID": "04470a3e6ecc6d0aa2eafe863574384d735522249e855eb2ee7f704c12a798f3",
+  "MLP widths (image/text)": {
+    "image": [
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072,
+      3072
+    ],
+    "text": [
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048,
+      2048
+    ]
+  },
+  "Optimization subset ID": "2817b930d4ec9ef2c10138538293c82f7a3d2a66a4fd0bd50c2ae37f25d1af24",
+  "Parameter count": 151342548,
+  "Run quantization precision": {
+    "activation_bits": 4,
+    "weight_bits": 4
+  },
+  "Top-1 accuracy (%)": 75.89111111111112,
+  "activation_scale_projection": {
+    "lower_bound": 0.0001,
+    "method": "LS-ViT",
+    "policy": "user-selected finite-first post-optimizer projection; not in released reconstruction",
+    "quantizers": {
+      "text_projection_input_quantizer": {
+        "initial_max": 0.8542929291725159,
+        "initial_min": 0.8542929291725159,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.key_quantizer": {
+        "initial_max": 0.6183933019638062,
+        "initial_min": 0.4343487620353699,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.probability_quantizer": {
+        "initial_max": 0.06614889949560165,
+        "initial_min": 0.0322793610394001,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.projection_input_quantizer": {
+        "initial_max": 0.17313818633556366,
+        "initial_min": 0.17313818633556366,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.qkv_input_quantizer": {
+        "initial_max": 0.42148077487945557,
+        "initial_min": 0.42148077487945557,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.query_quantizer": {
+        "initial_max": 0.7516779899597168,
+        "initial_min": 0.38503968715667725,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.attn.value_quantizer": {
+        "initial_max": 0.23096539080142975,
+        "initial_min": 0.11082790046930313,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4292326271533966,
+        "initial_min": 0.4292326271533966,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.0.mlp.c_proj.input_quantizer": {
+        "initial_max": 15.965408325195312,
+        "initial_min": 15.965408325195312,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.attn.key_quantizer": {
+        "initial_max": 0.6949517726898193,
+        "initial_min": 0.250950425863266,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.attn.probability_quantizer": {
+        "initial_max": 0.047446947544813156,
+        "initial_min": 0.013109082356095314,
+        "intervention_count": 1066,
+        "minimum_before_projection": 8.274449646705762e-05,
+        "projected_element_count": 1066,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.1.attn.projection_input_quantizer": {
+        "initial_max": 0.10474883019924164,
+        "initial_min": 0.10474883019924164,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.attn.qkv_input_quantizer": {
+        "initial_max": 0.2487269937992096,
+        "initial_min": 0.2487269937992096,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.attn.query_quantizer": {
+        "initial_max": 0.807371973991394,
+        "initial_min": 0.43261536955833435,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.attn.value_quantizer": {
+        "initial_max": 0.22035342454910278,
+        "initial_min": 0.08491022139787674,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.40752601623535156,
+        "initial_min": 0.40752601623535156,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.1.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.13168294727802277,
+        "initial_min": 0.13168294727802277,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.attn.key_quantizer": {
+        "initial_max": 0.7950920462608337,
+        "initial_min": 0.4314042031764984,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.attn.probability_quantizer": {
+        "initial_max": 0.06654196977615356,
+        "initial_min": 0.06366267800331116,
+        "intervention_count": 3790,
+        "minimum_before_projection": 7.96479798736982e-05,
+        "projected_element_count": 3999,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.10.attn.projection_input_quantizer": {
+        "initial_max": 0.09191787242889404,
+        "initial_min": 0.09191787242889404,
+        "intervention_count": 5703,
+        "minimum_before_projection": 9.304990089731291e-05,
+        "projected_element_count": 12697,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.10.attn.qkv_input_quantizer": {
+        "initial_max": 0.43372607231140137,
+        "initial_min": 0.43372607231140137,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.attn.query_quantizer": {
+        "initial_max": 0.5651828050613403,
+        "initial_min": 0.4582400918006897,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.attn.value_quantizer": {
+        "initial_max": 0.22762183845043182,
+        "initial_min": 0.17820769548416138,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.5440599918365479,
+        "initial_min": 0.5440599918365479,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.10.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.15017810463905334,
+        "initial_min": 0.15017810463905334,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.key_quantizer": {
+        "initial_max": 0.8395929932594299,
+        "initial_min": 0.37678274512290955,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.probability_quantizer": {
+        "initial_max": 0.05088159441947937,
+        "initial_min": 0.01494812872260809,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.projection_input_quantizer": {
+        "initial_max": 0.1564345508813858,
+        "initial_min": 0.1564345508813858,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.qkv_input_quantizer": {
+        "initial_max": 0.4611022174358368,
+        "initial_min": 0.4611022174358368,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.query_quantizer": {
+        "initial_max": 0.5519565939903259,
+        "initial_min": 0.35117366909980774,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.attn.value_quantizer": {
+        "initial_max": 0.5847353935241699,
+        "initial_min": 0.22099541127681732,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.36445632576942444,
+        "initial_min": 0.36445632576942444,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.11.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.09016838669776917,
+        "initial_min": 0.09016838669776917,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.attn.key_quantizer": {
+        "initial_max": 0.48401716351509094,
+        "initial_min": 0.31079185009002686,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.attn.probability_quantizer": {
+        "initial_max": 0.050826769322156906,
+        "initial_min": 0.010321361012756824,
+        "intervention_count": 14322,
+        "minimum_before_projection": 7.437747990479693e-05,
+        "projected_element_count": 29201,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.2.attn.projection_input_quantizer": {
+        "initial_max": 0.11514171212911606,
+        "initial_min": 0.11514171212911606,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.attn.qkv_input_quantizer": {
+        "initial_max": 0.2794181704521179,
+        "initial_min": 0.2794181704521179,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.attn.query_quantizer": {
+        "initial_max": 0.5872410535812378,
+        "initial_min": 0.46471166610717773,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.attn.value_quantizer": {
+        "initial_max": 0.19181065261363983,
+        "initial_min": 0.12356724590063095,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.42635220289230347,
+        "initial_min": 0.42635220289230347,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.2.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.1510855257511139,
+        "initial_min": 0.1510855257511139,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.attn.key_quantizer": {
+        "initial_max": 0.46152955293655396,
+        "initial_min": 0.34498515725135803,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.attn.probability_quantizer": {
+        "initial_max": 0.0665961503982544,
+        "initial_min": 0.02510167472064495,
+        "intervention_count": 11214,
+        "minimum_before_projection": 7.969088619574904e-05,
+        "projected_element_count": 19961,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.3.attn.projection_input_quantizer": {
+        "initial_max": 0.06673000752925873,
+        "initial_min": 0.06673000752925873,
+        "intervention_count": 8087,
+        "minimum_before_projection": 6.128699169494212e-05,
+        "projected_element_count": 8087,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.3.attn.qkv_input_quantizer": {
+        "initial_max": 0.2870558798313141,
+        "initial_min": 0.2870558798313141,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.attn.query_quantizer": {
+        "initial_max": 0.5107893347740173,
+        "initial_min": 0.37485557794570923,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.attn.value_quantizer": {
+        "initial_max": 0.23714518547058105,
+        "initial_min": 0.17221608757972717,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.42437466979026794,
+        "initial_min": 0.42437466979026794,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.3.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.15143592655658722,
+        "initial_min": 0.15143592655658722,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.attn.key_quantizer": {
+        "initial_max": 0.46690651774406433,
+        "initial_min": 0.3392729163169861,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.attn.probability_quantizer": {
+        "initial_max": 0.06513761729001999,
+        "initial_min": 0.035446736961603165,
+        "intervention_count": 12524,
+        "minimum_before_projection": 7.235891098389402e-05,
+        "projected_element_count": 40808,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.4.attn.projection_input_quantizer": {
+        "initial_max": 0.05140022560954094,
+        "initial_min": 0.05140022560954094,
+        "intervention_count": 10337,
+        "minimum_before_projection": 6.574060535058379e-05,
+        "projected_element_count": 10337,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.4.attn.qkv_input_quantizer": {
+        "initial_max": 0.3054672181606293,
+        "initial_min": 0.3054672181606293,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.attn.query_quantizer": {
+        "initial_max": 0.4698100686073303,
+        "initial_min": 0.37253671884536743,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.attn.value_quantizer": {
+        "initial_max": 0.22364425659179688,
+        "initial_min": 0.14374421536922455,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4343607425689697,
+        "initial_min": 0.4343607425689697,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.4.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.12728136777877808,
+        "initial_min": 0.12728136777877808,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.attn.key_quantizer": {
+        "initial_max": 0.4570622146129608,
+        "initial_min": 0.35475262999534607,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.attn.probability_quantizer": {
+        "initial_max": 0.0661763995885849,
+        "initial_min": 0.021100688725709915,
+        "intervention_count": 10576,
+        "minimum_before_projection": 5.4703676141798496e-05,
+        "projected_element_count": 18275,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.5.attn.projection_input_quantizer": {
+        "initial_max": 0.07886995375156403,
+        "initial_min": 0.07886995375156403,
+        "intervention_count": 4772,
+        "minimum_before_projection": 6.56602787785232e-05,
+        "projected_element_count": 4772,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.5.attn.qkv_input_quantizer": {
+        "initial_max": 0.3152077794075012,
+        "initial_min": 0.3152077794075012,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.attn.query_quantizer": {
+        "initial_max": 0.4528360664844513,
+        "initial_min": 0.36940518021583557,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.attn.value_quantizer": {
+        "initial_max": 0.21720194816589355,
+        "initial_min": 0.17122486233711243,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4975389838218689,
+        "initial_min": 0.4975389838218689,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.5.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.10209471732378006,
+        "initial_min": 0.10209471732378006,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.attn.key_quantizer": {
+        "initial_max": 0.5307496786117554,
+        "initial_min": 0.38749751448631287,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.attn.probability_quantizer": {
+        "initial_max": 0.06504356861114502,
+        "initial_min": 0.015097707509994507,
+        "intervention_count": 9021,
+        "minimum_before_projection": 6.589991244254634e-05,
+        "projected_element_count": 14402,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.6.attn.projection_input_quantizer": {
+        "initial_max": 0.1304233819246292,
+        "initial_min": 0.1304233819246292,
+        "intervention_count": 4958,
+        "minimum_before_projection": 7.675884262425825e-05,
+        "projected_element_count": 4958,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.6.attn.qkv_input_quantizer": {
+        "initial_max": 0.31639841198921204,
+        "initial_min": 0.31639841198921204,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.attn.query_quantizer": {
+        "initial_max": 0.5396394729614258,
+        "initial_min": 0.4122689664363861,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.attn.value_quantizer": {
+        "initial_max": 0.2624611556529999,
+        "initial_min": 0.12082362920045853,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4364231824874878,
+        "initial_min": 0.4364231824874878,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.6.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.06068887561559677,
+        "initial_min": 0.06068887561559677,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.attn.key_quantizer": {
+        "initial_max": 0.608764111995697,
+        "initial_min": 0.36830854415893555,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.attn.probability_quantizer": {
+        "initial_max": 0.06568168103694916,
+        "initial_min": 0.049018390476703644,
+        "intervention_count": 4480,
+        "minimum_before_projection": 2.5573952370905317e-05,
+        "projected_element_count": 5543,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.7.attn.projection_input_quantizer": {
+        "initial_max": 0.052084680646657944,
+        "initial_min": 0.052084680646657944,
+        "intervention_count": 6401,
+        "minimum_before_projection": 8.019915549084544e-05,
+        "projected_element_count": 6401,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.7.attn.qkv_input_quantizer": {
+        "initial_max": 0.3384774625301361,
+        "initial_min": 0.3384774625301361,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.attn.query_quantizer": {
+        "initial_max": 0.6320127248764038,
+        "initial_min": 0.3444909453392029,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.attn.value_quantizer": {
+        "initial_max": 0.33125174045562744,
+        "initial_min": 0.1541946828365326,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.5026699900627136,
+        "initial_min": 0.5026699900627136,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.7.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.09457210451364517,
+        "initial_min": 0.09457210451364517,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.attn.key_quantizer": {
+        "initial_max": 0.6467392444610596,
+        "initial_min": 0.45241668820381165,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.attn.probability_quantizer": {
+        "initial_max": 0.06590760499238968,
+        "initial_min": 0.05346226692199707,
+        "intervention_count": 1675,
+        "minimum_before_projection": 8.493265340803191e-05,
+        "projected_element_count": 1675,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.8.attn.projection_input_quantizer": {
+        "initial_max": 0.04543106630444527,
+        "initial_min": 0.04543106630444527,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.attn.qkv_input_quantizer": {
+        "initial_max": 0.43255865573883057,
+        "initial_min": 0.43255865573883057,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.attn.query_quantizer": {
+        "initial_max": 0.5191169381141663,
+        "initial_min": 0.38748154044151306,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.attn.value_quantizer": {
+        "initial_max": 0.3045651614665985,
+        "initial_min": 0.1828513890504837,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.5193663835525513,
+        "initial_min": 0.5193663835525513,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.8.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.12966597080230713,
+        "initial_min": 0.12966597080230713,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.attn.key_quantizer": {
+        "initial_max": 0.6412800550460815,
+        "initial_min": 0.39031484723091125,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.attn.probability_quantizer": {
+        "initial_max": 0.06411227583885193,
+        "initial_min": 0.03379051014780998,
+        "intervention_count": 2353,
+        "minimum_before_projection": 6.144835788290948e-05,
+        "projected_element_count": 2395,
+        "projection_effect": "post-step projection applied"
+      },
+      "transformer.resblocks.9.attn.projection_input_quantizer": {
+        "initial_max": 0.06728668510913849,
+        "initial_min": 0.06728668510913849,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.attn.qkv_input_quantizer": {
+        "initial_max": 0.4045487344264984,
+        "initial_min": 0.4045487344264984,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.attn.query_quantizer": {
+        "initial_max": 0.5123317241668701,
+        "initial_min": 0.43246200680732727,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.attn.value_quantizer": {
+        "initial_max": 0.3548637926578522,
+        "initial_min": 0.13361959159374237,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.5241644382476807,
+        "initial_min": 0.5241644382476807,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "transformer.resblocks.9.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.16699092090129852,
+        "initial_min": 0.16699092090129852,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.conv1.input_quantizer": {
+        "initial_max": 0.0168305654078722,
+        "initial_min": 0.0168305654078722,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.projection_input_quantizer": {
+        "initial_max": 0.6388605833053589,
+        "initial_min": 0.6388605833053589,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.attn.key_quantizer": {
+        "initial_max": 0.418264240026474,
+        "initial_min": 0.2175447642803192,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.attn.probability_quantizer": {
+        "initial_max": 0.060900915414094925,
+        "initial_min": 0.015075137838721275,
+        "intervention_count": 7545,
+        "minimum_before_projection": -0.0001377102598780766,
+        "projected_element_count": 37788,
+        "projection_effect": "post-step projection applied"
+      },
+      "visual.transformer.resblocks.0.attn.projection_input_quantizer": {
+        "initial_max": 0.20193366706371307,
+        "initial_min": 0.20193366706371307,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.attn.qkv_input_quantizer": {
+        "initial_max": 0.1722281128168106,
+        "initial_min": 0.1722281128168106,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.attn.query_quantizer": {
+        "initial_max": 0.5450334548950195,
+        "initial_min": 0.36976194381713867,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.attn.value_quantizer": {
+        "initial_max": 0.4279104769229889,
+        "initial_min": 0.09417521953582764,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.26735636591911316,
+        "initial_min": 0.26735636591911316,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.0.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.17297357320785522,
+        "initial_min": 0.17297357320785522,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.key_quantizer": {
+        "initial_max": 0.597242534160614,
+        "initial_min": 0.24836061894893646,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.probability_quantizer": {
+        "initial_max": 0.061571184545755386,
+        "initial_min": 0.02412259951233864,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.projection_input_quantizer": {
+        "initial_max": 0.08485530316829681,
+        "initial_min": 0.08485530316829681,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.qkv_input_quantizer": {
+        "initial_max": 0.20324911177158356,
+        "initial_min": 0.20324911177158356,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.query_quantizer": {
+        "initial_max": 0.6674662828445435,
+        "initial_min": 0.3257730007171631,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.attn.value_quantizer": {
+        "initial_max": 0.19894960522651672,
+        "initial_min": 0.0207396000623703,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.8983373641967773,
+        "initial_min": 0.8983373641967773,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.1.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.09933608770370483,
+        "initial_min": 0.09933608770370483,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.key_quantizer": {
+        "initial_max": 0.624929666519165,
+        "initial_min": 0.49721986055374146,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.probability_quantizer": {
+        "initial_max": 0.03548319637775421,
+        "initial_min": 0.024188898503780365,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.projection_input_quantizer": {
+        "initial_max": 0.13067121803760529,
+        "initial_min": 0.13067121803760529,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.qkv_input_quantizer": {
+        "initial_max": 0.4830660820007324,
+        "initial_min": 0.4830660820007324,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.query_quantizer": {
+        "initial_max": 0.569813072681427,
+        "initial_min": 0.42472007870674133,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.attn.value_quantizer": {
+        "initial_max": 0.26988527178764343,
+        "initial_min": 0.22018247842788696,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.mlp.c_fc.input_quantizer": {
+        "initial_max": 1.21986985206604,
+        "initial_min": 1.21986985206604,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.10.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.28181636333465576,
+        "initial_min": 0.28181636333465576,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.key_quantizer": {
+        "initial_max": 0.6714479327201843,
+        "initial_min": 0.45486071705818176,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.probability_quantizer": {
+        "initial_max": 0.011798825114965439,
+        "initial_min": 0.008140470832586288,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.projection_input_quantizer": {
+        "initial_max": 0.16535726189613342,
+        "initial_min": 0.16535726189613342,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.qkv_input_quantizer": {
+        "initial_max": 0.4703478217124939,
+        "initial_min": 0.4703478217124939,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.query_quantizer": {
+        "initial_max": 0.4494495689868927,
+        "initial_min": 0.3247438371181488,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.attn.value_quantizer": {
+        "initial_max": 0.40061837434768677,
+        "initial_min": 0.26201942563056946,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4209737479686737,
+        "initial_min": 0.4209737479686737,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.11.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.1300830841064453,
+        "initial_min": 0.1300830841064453,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.key_quantizer": {
+        "initial_max": 0.39024969935417175,
+        "initial_min": 0.2181060016155243,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.probability_quantizer": {
+        "initial_max": 0.05745778605341911,
+        "initial_min": 0.014566839672625065,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.projection_input_quantizer": {
+        "initial_max": 0.09895332902669907,
+        "initial_min": 0.09895332902669907,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.qkv_input_quantizer": {
+        "initial_max": 0.21789370477199554,
+        "initial_min": 0.21789370477199554,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.query_quantizer": {
+        "initial_max": 0.4002200663089752,
+        "initial_min": 0.2776966094970703,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.attn.value_quantizer": {
+        "initial_max": 0.28412437438964844,
+        "initial_min": 0.07759994268417358,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.29228824377059937,
+        "initial_min": 0.29228824377059937,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.2.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.06922586262226105,
+        "initial_min": 0.06922586262226105,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.key_quantizer": {
+        "initial_max": 0.45194125175476074,
+        "initial_min": 0.2851099371910095,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.probability_quantizer": {
+        "initial_max": 0.05391201376914978,
+        "initial_min": 0.00877605564892292,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.projection_input_quantizer": {
+        "initial_max": 0.13360315561294556,
+        "initial_min": 0.13360315561294556,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.qkv_input_quantizer": {
+        "initial_max": 0.25373947620391846,
+        "initial_min": 0.25373947620391846,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.query_quantizer": {
+        "initial_max": 0.429606556892395,
+        "initial_min": 0.3072940707206726,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.attn.value_quantizer": {
+        "initial_max": 0.2730334401130676,
+        "initial_min": 0.09651892632246017,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.305478036403656,
+        "initial_min": 0.305478036403656,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.3.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.13883452117443085,
+        "initial_min": 0.13883452117443085,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.key_quantizer": {
+        "initial_max": 0.4020385444164276,
+        "initial_min": 0.29320424795150757,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.probability_quantizer": {
+        "initial_max": 0.05178570747375488,
+        "initial_min": 0.012525797821581364,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.projection_input_quantizer": {
+        "initial_max": 0.11126130819320679,
+        "initial_min": 0.11126130819320679,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.qkv_input_quantizer": {
+        "initial_max": 0.2939893901348114,
+        "initial_min": 0.2939893901348114,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.query_quantizer": {
+        "initial_max": 0.5252752304077148,
+        "initial_min": 0.3371012508869171,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.attn.value_quantizer": {
+        "initial_max": 0.30217376351356506,
+        "initial_min": 0.11287667602300644,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.3455284833908081,
+        "initial_min": 0.3455284833908081,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.4.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.08362428843975067,
+        "initial_min": 0.08362428843975067,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.key_quantizer": {
+        "initial_max": 0.4082508385181427,
+        "initial_min": 0.2879326343536377,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.probability_quantizer": {
+        "initial_max": 0.034430429339408875,
+        "initial_min": 0.01241107564419508,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.projection_input_quantizer": {
+        "initial_max": 0.11960236728191376,
+        "initial_min": 0.11960236728191376,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.qkv_input_quantizer": {
+        "initial_max": 0.3840859830379486,
+        "initial_min": 0.3840859830379486,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.query_quantizer": {
+        "initial_max": 0.4798833131790161,
+        "initial_min": 0.2964690625667572,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.attn.value_quantizer": {
+        "initial_max": 0.28088247776031494,
+        "initial_min": 0.12835782766342163,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.3550471365451813,
+        "initial_min": 0.3550471365451813,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.5.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.08886945247650146,
+        "initial_min": 0.08886945247650146,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.key_quantizer": {
+        "initial_max": 0.39949730038642883,
+        "initial_min": 0.26865899562835693,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.probability_quantizer": {
+        "initial_max": 0.034405335783958435,
+        "initial_min": 0.01264381967484951,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.projection_input_quantizer": {
+        "initial_max": 0.09611361473798752,
+        "initial_min": 0.09611361473798752,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.qkv_input_quantizer": {
+        "initial_max": 0.38332682847976685,
+        "initial_min": 0.38332682847976685,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.query_quantizer": {
+        "initial_max": 0.5003286004066467,
+        "initial_min": 0.3130546808242798,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.attn.value_quantizer": {
+        "initial_max": 0.281619131565094,
+        "initial_min": 0.16187630593776703,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.4744090735912323,
+        "initial_min": 0.4744090735912323,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.6.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.05780722573399544,
+        "initial_min": 0.05780722573399544,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.key_quantizer": {
+        "initial_max": 0.4163784980773926,
+        "initial_min": 0.2991195321083069,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.probability_quantizer": {
+        "initial_max": 0.05564919486641884,
+        "initial_min": 0.011110630817711353,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.projection_input_quantizer": {
+        "initial_max": 0.08638377487659454,
+        "initial_min": 0.08638377487659454,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.qkv_input_quantizer": {
+        "initial_max": 0.3540337085723877,
+        "initial_min": 0.3540337085723877,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.query_quantizer": {
+        "initial_max": 0.49662941694259644,
+        "initial_min": 0.37986499071121216,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.attn.value_quantizer": {
+        "initial_max": 0.2298637181520462,
+        "initial_min": 0.14067314565181732,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.447664350271225,
+        "initial_min": 0.447664350271225,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.7.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.10890252888202667,
+        "initial_min": 0.10890252888202667,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.key_quantizer": {
+        "initial_max": 0.5092639327049255,
+        "initial_min": 0.32203033566474915,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.probability_quantizer": {
+        "initial_max": 0.030249133706092834,
+        "initial_min": 0.01869702897965908,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.projection_input_quantizer": {
+        "initial_max": 0.11496865749359131,
+        "initial_min": 0.11496865749359131,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.qkv_input_quantizer": {
+        "initial_max": 0.39790353178977966,
+        "initial_min": 0.39790353178977966,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.query_quantizer": {
+        "initial_max": 0.5657970905303955,
+        "initial_min": 0.37036773562431335,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.attn.value_quantizer": {
+        "initial_max": 0.2338947355747223,
+        "initial_min": 0.15524746477603912,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.mlp.c_fc.input_quantizer": {
+        "initial_max": 0.7350369691848755,
+        "initial_min": 0.7350369691848755,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.8.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.15072128176689148,
+        "initial_min": 0.15072128176689148,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.key_quantizer": {
+        "initial_max": 0.595762312412262,
+        "initial_min": 0.42114657163619995,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.probability_quantizer": {
+        "initial_max": 0.03992125764489174,
+        "initial_min": 0.021236296743154526,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.projection_input_quantizer": {
+        "initial_max": 0.13333944976329803,
+        "initial_min": 0.13333944976329803,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.qkv_input_quantizer": {
+        "initial_max": 0.46349838376045227,
+        "initial_min": 0.46349838376045227,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.query_quantizer": {
+        "initial_max": 0.5307478904724121,
+        "initial_min": 0.39147138595581055,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.attn.value_quantizer": {
+        "initial_max": 0.27912065386772156,
+        "initial_min": 0.19752708077430725,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.mlp.c_fc.input_quantizer": {
+        "initial_max": 1.4527281522750854,
+        "initial_min": 1.4527281522750854,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      },
+      "visual.transformer.resblocks.9.mlp.c_proj.input_quantizer": {
+        "initial_max": 0.6926657557487488,
+        "initial_min": 0.6926657557487488,
+        "intervention_count": 0,
+        "minimum_before_projection": null,
+        "projected_element_count": 0,
+        "projection_effect": "this projection did not alter updates (0 interventions)"
+      }
+    },
+    "total_interventions": 118824
+  },
+  "calibration_optimization_validation": "recorded IDs only; cross-checked with available comparison results; valid split not rehashed",
+  "class_names": [
+    "airplane",
+    "automobile",
+    "bird",
+    "cat",
+    "deer",
+    "dog",
+    "frog",
+    "horse",
+    "ship",
+    "truck"
+  ],
+  "class_tokens_sha256": "9383489dad830fccc9f0297b94553ccf8a2749aac553089f9dd623c8f47bd5bb",
+  "code_fingerprint": {
+    "caching/combination_runner.py": "80d4a333dcb9dd5a114591ca8d15b21ce88a5c805efbb3be48936e8740f735cd",
+    "clip/clip.py": "9540f200fbf8145479fa655382a56dab048d238cc698b9cbd8df3b6d86d3f1b6",
+    "clip/model.py": "a84394a64d8d089c944089a78b5de55c6be99830f5f98f5ae36c3bbff8e11fe5",
+    "quant/activation_quant.py": "50e732a196cc7d2d42c08540f5c815a3116f0a54621cdcce7e088e6d503079ca"
+  },
+  "comparison": [
+    {
+      "Top-1 accuracy (%)": 75.89111111111112,
+      "mIoU (%)": 61.60161556364167,
+      "model": "LS-ViT quant-only",
+      "source": "measured in this run"
+    },
+    {
+      "Top-1 accuracy (%)": 9.982222222222223,
+      "difference from quant-only (pp)": -65.9088888888889,
+      "model": "LS-ViT -> SnapViT",
+      "source": "saved experiment_result.json (not re-evaluated)"
+    },
+    {
+      "Top-1 accuracy (%)": 52.897777777777776,
+      "difference from quant-only (pp)": -22.99333333333334,
+      "model": "LS-ViT -> CORP",
+      "source": "saved experiment_result.json (not re-evaluated)"
+    }
+  ],
+  "comparison_sources": {
+    "CORP": {
+      "path": "/Users/yujunsang/Documents/workspace/CAU/3-2/기말_임베디드/FINAL_PROJECT/Embedded-AI-Final-Project/models/LS_Vit_snap_corp_w4_a4/corp/experiment_result.json",
+      "sha256": "32b74cc231c8e62d52b89497967f3ea880adfb15c59229654740f45cdf3b3f49"
+    },
+    "SnapViT": {
+      "path": "/Users/yujunsang/Documents/workspace/CAU/3-2/기말_임베디드/FINAL_PROJECT/Embedded-AI-Final-Project/models/LS_Vit_snap_corp_w4_a4/snap/experiment_result.json",
+      "sha256": "60bafde907ce56434bdc3ca6f64b8c4dcdd9953967edfc3bff537bc0c8b54982"
+    }
+  },
+  "configuration": {
+    "autocast": false,
+    "evaluation_batch_size": 64,
+    "shuffle": false,
+    "workers": 0
+  },
+  "evaluation_per_class": 9000,
+  "evaluation_samples": 90000,
+  "evaluation_seed": 100042,
+  "installed_quantization_modules": {
+    "activation": 195,
+    "grid": 99
+  },
+  "label": "LS-ViT quant-only (W4A4)",
+  "mIoU (%)": 61.60161556364167,
+  "metadata": {
+    "path": "/Users/yujunsang/Documents/workspace/CAU/3-2/기말_임베디드/FINAL_PROJECT/Embedded-AI-Final-Project/models/LS_Vit_snap_corp_w4_a4/Ls_Vit/metadata.json",
+    "sha256": "c881d5842e8a184fb29f52944d372619e7063a29ace7c122fd5219cb65fb30a0"
+  },
+  "model_name": "ViT-B/32",
+  "order": "quant_only",
+  "patch_input_activation_bits": 8,
+  "per-class IoU": {
+    "airplane": 0.804138950480414,
+    "automobile": 0.6336109008327026,
+    "bird": 0.667500215572993,
+    "cat": 0.526060606060606,
+    "deer": 0.4222770866964201,
+    "dog": 0.5244616709732989,
+    "frog": 0.6862167000105296,
+    "horse": 0.5664701596343644,
+    "ship": 0.765272373540856,
+    "truck": 0.5641528925619834
+  },
+  "precision": "W4A4",
+  "preprocess": "Compose(\n    Resize(size=224, interpolation=bicubic, max_size=None, antialias=True)\n    CenterCrop(size=(224, 224))\n    <function _convert_image_to_rgb at 0x11a70f2e0>\n    ToTensor()\n    Normalize(mean=(0.48145466, 0.4578275, 0.40821073), std=(0.26862954, 0.26130258, 0.27577711))\n)",
+  "prompts": [
+    "a photo of a airplane",
+    "a photo of a automobile",
+    "a photo of a bird",
+    "a photo of a cat",
+    "a photo of a deer",
+    "a photo of a dog",
+    "a photo of a frog",
+    "a photo of a horse",
+    "a photo of a ship",
+    "a photo of a truck"
+  ],
+  "pruning_method": null,
+  "quantization_method": "LS-ViT",
+  "runtime": {
+    "cuda": null,
+    "device": "mps",
+    "python": "3.13.15",
+    "pytorch": "2.15.0",
+    "torchvision": "0.29.2"
+  },
+  "saved_precision": "W4A4",
+  "seed": 42,
+  "shared_quantization_stage_id": "lsvit-b1a8993a4c1a962d",
+  "shared_quantization_stage_sha256": "cf0efc5143d6f6abaf7f7400417e9926b4a668c0fc59c10c33bfb6763d54ca51",
+  "state_dict": {
+    "path": "/Users/yujunsang/Documents/workspace/CAU/3-2/기말_임베디드/FINAL_PROJECT/Embedded-AI-Final-Project/models/LS_Vit_snap_corp_w4_a4/Ls_Vit/state_dict.pt",
+    "sha256": "a68084404b961bbe96b0c6aedc38c9e1ae92900c1c42dd987b80a17326bfc7dd"
+  },
+  "status": "complete",
+  "subset_hash_policy": "original runner manifest; only transform function address reconciled after exact remaining-repr comparison",
+  "subset_hash_preprocess": "Compose(\n    Resize(size=224, interpolation=bicubic, max_size=None, antialias=True)\n    CenterCrop(size=(224, 224))\n    <function _convert_image_to_rgb at 0x7f715f96b6a0>\n    ToTensor()\n    Normalize(mean=(0.48145466, 0.4578275, 0.40821073), std=(0.26862954, 0.26130258, 0.27577711))\n)"
+}

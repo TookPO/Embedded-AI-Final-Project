@@ -974,9 +974,57 @@ def _save_pruned_weight_artifact(cache_root, directory, model, model_sha, descri
     }
 
 
+def _pruning_only_result(model, model_sha, baseline, loader, tokens, device, config, directory,
+                         labels, common_manifest, code_fingerprint, experiment_id, pruning_method):
+    result_path = directory / "stage_1_result.json"
+    identity = {
+        "schema_version": SCHEMA_VERSION,
+        "stage_1_model_sha256": model_sha,
+        "code_fingerprint": code_fingerprint,
+        "evaluation_subset_id": common_manifest["evaluation_subset_id"],
+        "class_tokens_sha256": common_manifest["class_tokens_sha256"],
+    }
+    if result_path.is_file():
+        cached = json.loads(result_path.read_text(encoding="utf-8"))
+        if cached.get("status") == "complete" and all(
+            cached.get(key) == value for key, value in identity.items()
+        ):
+            print(f"Reusing pruning-only (stage_1) result: {result_path}")
+            return cached
+    stage_labels = {
+        **labels,
+        "label": f"pruning_then_quant / {pruning_method} (pruning only, stage_1)",
+        "image_weight_setting": "original precision; pruned MLP (not quantized)",
+        "text_weight_setting": "original precision; pruned MLP (not quantized)",
+        "quantization_module_scope": {"image": (), "text": ()},
+        "activation_setting": "not quantized",
+        "final_fake_quant_grid_status": "not quantized (pruning-only stage_1)",
+    }
+    # Evaluation draws DataLoader seeds from the global RNG; restore so stage_2 is unchanged.
+    rng_state = _rng_state()
+    try:
+        result = _metrics(
+            model, baseline, loader, tokens, device, config, directory, stage_labels,
+        )
+    finally:
+        _restore_rng_state(rng_state)
+    result.update(identity)
+    result["Run quantization precision"] = {"weight_bits": None, "activation_bits": None}
+    result["Stage precision"] = f"not quantized ({str(model.dtype).replace('torch.', '')})"
+    result["stage"] = "stage_1 (pruning only)"
+    result["experiment_id"] = experiment_id
+    result["pruning_method"] = pruning_method
+    result["quantization_method"] = None
+    result["order"] = "pruning_then_quant"
+    _atomic_json(result_path, result)
+    print(f"Pruning-only (stage_1) Top-1: {result['Top-1 accuracy (%)']:.3f}% | {result_path}")
+    return result
+
+
 def _experiment(model, baseline, order, pruning_method, quant_method, images, optimization_images, tokens,
                 loader, device, config, cache_root, common_manifest, code_fingerprint,
-                main_quant_method=None, save_pruned_weights=False, copy_main_quant_model=True):
+                main_quant_method=None, save_pruned_weights=False, copy_main_quant_model=True,
+                evaluate_pruning_only=True):
     quant_only = pruning_method is None
     if quant_only and order != "quant_then_pruning":
         raise ValueError("quant-only evaluation requires quant_then_pruning")
@@ -1012,6 +1060,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     previous_sha = common_manifest["base_weights_fingerprint"]
     current_model = None
     stage_1_rng = None
+    pruning_only_result = None
     shared_quantization_sha = None
     main_quant_artifact = None
     quantization_scopes = _quantization_scopes(quant_method)
@@ -1040,6 +1089,12 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     }
 
     for stage_number, (kind, method) in enumerate(method_order, start=1):
+        if (evaluate_pruning_only and not quant_only and order == "pruning_then_quant"
+                and stage_number == 2 and current_model is not None):
+            pruning_only_result = _pruning_only_result(
+                current_model, previous_sha, baseline, loader, tokens, device, config, directory,
+                labels, common_manifest, code_fingerprint, experiment_id, pruning_method,
+            )
         uses_shared_quantization = (
             shared_quantization is not None and kind == "quantization"
         )
@@ -1181,6 +1236,8 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                 }
             if main_quant_artifact is not None:
                 failure["main_quant_artifact"] = main_quant_artifact
+            if pruning_only_result is not None:
+                failure["pruning_only"] = pruning_only_result
             _atomic_json(directory / "experiment_result.json", failure)
             print(f"FAILED {labels['label']} at {kind}/{method}: {type(error).__name__}: {error}")
             if isinstance(error, ReconstructionNonFiniteError):
@@ -1243,6 +1300,8 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         }
     if main_quant_artifact is not None:
         result["main_quant_artifact"] = main_quant_artifact
+    if pruning_only_result is not None:
+        result["pruning_only"] = pruning_only_result
     if save_pruned_weights and not quant_only and order == "quant_then_pruning":
         result["pruned_weight_artifact"] = _save_pruned_weight_artifact(
             cache_root, directory, current_model, previous_sha, descriptor
@@ -1295,6 +1354,7 @@ def run_ordered_experiments(
     save_pruned_weights=False,
     copy_main_quant_model=True,
     stop_on_quant_failure=False,
+    evaluate_pruning_only=True,
 ):
     if order not in ("pruning_then_quant", "quant_then_pruning"):
         raise ValueError(f"Unsupported compression order: {order}")
@@ -1305,6 +1365,7 @@ def run_ordered_experiments(
         ("save_pruned_weights", save_pruned_weights),
         ("copy_main_quant_model", copy_main_quant_model),
         ("stop_on_quant_failure", stop_on_quant_failure),
+        ("evaluate_pruning_only", evaluate_pruning_only),
     ):
         if not isinstance(value, bool):
             raise ValueError(f"{name} must be a bool")
@@ -1566,6 +1627,7 @@ def run_ordered_experiments(
             main_quant_method,
             save_pruned_weights=save_pruned_weights,
             copy_main_quant_model=copy_main_quant_model,
+            evaluate_pruning_only=evaluate_pruning_only,
         )
         results.append(result)
         if (stop_on_quant_failure and result.get("status") == "failed"
@@ -1583,6 +1645,19 @@ def run_ordered_experiments(
     print("\nAccuracy ranking (not a multi-objective winner):")
     for rank, item in enumerate(ranked, start=1):
         print(f"{rank:2d}. {item['label']}: {item['Top-1 accuracy (%)']:.3f}%")
+    pruning_only_items = [
+        item for item in results
+        if isinstance(item.get("pruning_only"), dict) and item["pruning_only"].get("status") == "complete"
+    ]
+    if pruning_only_items:
+        print("\nPruning-only (stage_1) vs final (stage_2) Top-1:")
+        for item in pruning_only_items:
+            final_accuracy = item.get("Top-1 accuracy (%)")
+            final_text = f"{final_accuracy:.3f}%" if final_accuracy is not None else "failed"
+            print(
+                f"  {item['pruning_only']['label']}: {item['pruning_only']['Top-1 accuracy (%)']:.3f}% "
+                f"-> {item.get('label', 'final stage_2')}: {final_text}"
+            )
     summary_fingerprint = _json_hash({
         "config": config,
         "manifest": common_manifest,
