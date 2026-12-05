@@ -1,3 +1,34 @@
+# SnapViT 보류: 시간 부족에 따른 사용자 결정. 아래 문제와 수정 후보는 미적용 상태이다.
+#
+# 증상: LS-ViT -> SnapViT(quant -> pruning), CINIC-10 test Top-1:
+# W3A3 11.14%, W4A4 9.98%로 bit-width와 무관하게 10클래스 무작위 추측 수준.
+# 같은 조건 CORP는 W3A3 36.10%, W4A4 52.90%; LS-ViT 단독 W4A4는 75.89%.
+#
+# 원인: 저장 모델 models/LS_Vit_snap_corp_w*_a*/snap/state_dict.pt의 MLP 폭으로 확인.
+# 이미지 블록 0-4는 3072 -> 1개 뉴런, 블록 5는 3067개, 블록 6-11은 3072개 유지.
+# 텍스트 MLP는 2048개 그대로 유지(제거율 0%).
+# _select_channels는 이미지 36,864개 + 텍스트 24,576개 MLP 채널을 하나의 전역
+# 순위로 섞어 하위 25%(15,360개)를 제거한다. 전부 이미지에서 제거되어 실제 제거율은
+# 이미지 41.67% / 텍스트 0%이며, 각각 25%를 제거하는 CORP와 동일 조건 비교가 아니다.
+# 블록당 최소 보존은 1개뿐이다(counts[group_index] >= numel - 1).
+#
+# 공식 코드와의 차이: WalterSimoncini/SnapViT, commit 2ed5f79,
+# src/models/prunable/base.py의 compute_pruning_weights 기준.
+# - 공식은 블록마다 MLP 최소 20% 보존(min_hidden_dim_keep_ratio=0.2).
+#   우리 코드에는 이 제약이 없어 블록 MLP 붕괴의 직접 원인이 된다.
+# - 공식은 단일 비전 모델만 대상이며, 이미지/텍스트 혼합 순위는 우리 CLIP 적용 방식.
+# - 블록 가중치 초기값: 공식 1.2 -> 0.8 선형, 우리 1.0.
+# - xNES 평가: 공식 250회, 우리 약 66회(8 step x 8).
+# - 최적화 비율: 공식 0.25/0.45/0.65, 우리 0.25 하나.
+# - fitness: 공식 PCA 64차원 임베딩 cosine, 우리 CLIP logit cosine.
+# - pruning 대상: 공식 attention head 포함, 우리 MLP만.
+# - 손실: 공식 DINO/CE, 우리 좌우 반전 logit 일관성.
+# - 중요도 점수 (grad**2).mean(dim=1), 블록 가중치 곱 후 전역 정렬은 공식과 동일.
+#
+# 재개 시 수정 후보(미적용): 블록당 최소 20% 보존 + 이미지/텍스트 각각 25% 분리로
+# CORP와 동일 조건을 맞춘다. 20% 보존만 적용하면 앞 블록이 80%까지 잘릴 수 있으므로,
+# 정확도 회복 여부는 재실행으로 확인해야 한다.
+
 import copy
 import math
 
