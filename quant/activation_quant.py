@@ -419,8 +419,24 @@ def reparameterize_layernorm_linear(norm, weight, bias, channel_scale, channel_z
     return target_scale, target_zero_point
 
 
-def reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits):
-    """Search and apply W=A LayerNorm reparameterization to both CLIP encoders."""
+def _clip_quantization_transformers(model, quantize_image, quantize_text):
+    if not isinstance(quantize_image, bool) or not isinstance(quantize_text, bool):
+        raise ValueError("Encoder selection flags must be booleans")
+    if not quantize_image and not quantize_text:
+        raise ValueError("At least one CLIP encoder must be selected")
+    return tuple(
+        (encoder, prefix, transformer)
+        for enabled, encoder, prefix, transformer in (
+            (quantize_image, "image", "visual.transformer", model.visual.transformer),
+            (quantize_text, "text", "transformer", model.transformer),
+        )
+        if enabled
+    )
+
+
+def reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits, *,
+                                  quantize_image=True, quantize_text=True):
+    """Search and apply W=A LayerNorm reparameterization to selected encoders."""
     if getattr(model, "_clip_quant_reparameterized", False):
         raise ValueError("This CLIP model has already been reparameterized")
     if any(isinstance(module, AffineActivationQuantizer) for module in model.modules()):
@@ -430,9 +446,8 @@ def reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits
     device = next(model.parameters()).device
     records = []
     handles = []
-    for encoder, transformer in (
-        ("image", model.visual.transformer),
-        ("text", model.transformer),
+    for encoder, _prefix, transformer in _clip_quantization_transformers(
+        model, quantize_image, quantize_text
     ):
         for block in transformer.resblocks:
             for norm, weight, bias in (
@@ -450,12 +465,14 @@ def reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits
     model.eval()
     try:
         with torch.no_grad():
-            model.encode_text(tokens.to(device))
+            if quantize_text:
+                model.encode_text(tokens.to(device))
             seen = False
             for batch in image_batches:
                 if not isinstance(batch, torch.Tensor) or batch.ndim != 4 or batch.shape[0] == 0:
                     raise ValueError("Expected non-empty image calibration batches")
-                model.encode_image(batch.to(device))
+                if quantize_image:
+                    model.encode_image(batch.to(device))
                 seen = True
             if not seen:
                 raise ValueError("At least one image calibration batch is required")
@@ -842,6 +859,26 @@ class LearnedWeightQuantizer(nn.Module):
         codes = (self.floor + rounding + self.zero_point).clamp(0, self.levels)
         return ((codes - self.zero_point) * self.scale).reshape(self.weight_shape)
 
+    def export_rounding(self, *, transpose=False):
+        """Capture pre-clamp decisions, which materialized saturated weights lose."""
+        def layout(value):
+            value = value.detach().reshape(self.weight_shape)
+            return (value.transpose(0, 1) if transpose else value).cpu().clone()
+
+        shape = (self.weight_shape[0],) + (1,) * (len(self.weight_shape) - 1)
+        scale = self.scale.detach().reshape(shape)
+        zero = self.zero_point.detach().reshape(shape)
+        if transpose:
+            scale, zero = scale.transpose(0, 1), zero.transpose(0, 1)
+        return {
+            "hard_u": layout(self.alpha >= 0),
+            "soft_h": layout(self.rounding()),
+            "floor": layout(self.floor),
+            "scale": scale.cpu().clone(),
+            "zero_point": zero.cpu().clone(),
+            "levels": self.levels,
+        }
+
 
 class WeightQuantizationGrid(nn.Module):
     """Persistent affine weight grid, including a finite-grid verifier."""
@@ -1031,20 +1068,23 @@ class CLIPQuantizedAttention(nn.MultiheadAttention):
         return output.transpose(0, 1), None
 
 
-def wrap_clip_activation_sites(model):
+def wrap_clip_activation_sites(model, *, quantize_image=True, quantize_text=True):
     """Expose CLIP activation sites without changing their initial FP behavior."""
-    if isinstance(model.visual.conv1, ActivationQuantizedConv2d):
+    transformers = _clip_quantization_transformers(model, quantize_image, quantize_text)
+    if quantize_image and isinstance(model.visual.conv1, ActivationQuantizedConv2d):
         raise ValueError("CLIP activation sites are already wrapped")
-    for transformer in (model.visual.transformer, model.transformer):
+    for _encoder, _prefix, transformer in transformers:
         for block in transformer.resblocks:
             if (isinstance(block.attn, CLIPQuantizedAttention)
                     or isinstance(block.mlp.c_fc, ActivationQuantizedLinear)
                     or isinstance(block.mlp.c_proj, ActivationQuantizedLinear)):
                 raise ValueError("CLIP activation sites are already wrapped")
-    model.visual.conv1 = ActivationQuantizedConv2d(model.visual.conv1, nn.Identity())
-    model.visual.projection_input_quantizer = nn.Identity()
-    model.text_projection_input_quantizer = nn.Identity()
-    for transformer in (model.visual.transformer, model.transformer):
+    if quantize_image:
+        model.visual.conv1 = ActivationQuantizedConv2d(model.visual.conv1, nn.Identity())
+        model.visual.projection_input_quantizer = nn.Identity()
+    if quantize_text:
+        model.text_projection_input_quantizer = nn.Identity()
+    for _encoder, _prefix, transformer in transformers:
         for block in transformer.resblocks:
             block.attn = CLIPQuantizedAttention(block.attn)
             block.mlp.c_fc = ActivationQuantizedLinear(block.mlp.c_fc, nn.Identity(), sequence_first=True)
@@ -1052,7 +1092,8 @@ def wrap_clip_activation_sites(model):
 
 
 def calibrate_clip_linears(model, image_batches, tokens, weight_bits, activation_bits, *,
-                           token_wise, fixed_weight=False):
+                           token_wise, fixed_weight=False,
+                           quantize_image=True, quantize_text=True):
     """Calibrate CLIP linear and projection inputs against raw module outputs."""
     if not isinstance(tokens, torch.Tensor) or tokens.ndim != 2 or tokens.numel() == 0:
         raise ValueError("A non-empty batch of CLIP text tokens is required")
@@ -1063,9 +1104,8 @@ def calibrate_clip_linears(model, image_batches, tokens, weight_bits, activation
     ):
         raise ValueError("Expected non-empty image calibration batches")
     sites = []
-    for encoder, prefix, transformer in (
-        ("image", "visual.transformer", model.visual.transformer),
-        ("text", "transformer", model.transformer),
+    for encoder, prefix, transformer in _clip_quantization_transformers(
+        model, quantize_image, quantize_text
     ):
         for index, block in enumerate(transformer.resblocks):
             name = f"{prefix}.resblocks.{index}"
@@ -1085,12 +1125,16 @@ def calibrate_clip_linears(model, image_batches, tokens, weight_bits, activation
                     encoder, linear, "input_quantizer", linear.weight, linear.bias,
                     f"{name}.mlp.{layer}.weight",
                 ))
-    sites.extend((
-        ("image", model.visual, "projection_input_quantizer", model.visual.proj.transpose(0, 1),
-         None, "visual.proj"),
-        ("text", model, "text_projection_input_quantizer", model.text_projection.transpose(0, 1),
-         None, "text_projection"),
-    ))
+    if quantize_image:
+        sites.append((
+            "image", model.visual, "projection_input_quantizer", model.visual.proj.transpose(0, 1),
+            None, "visual.proj",
+        ))
+    if quantize_text:
+        sites.append((
+            "text", model, "text_projection_input_quantizer", model.text_projection.transpose(0, 1),
+            None, "text_projection",
+        ))
     device = next(model.parameters()).device
     active_quantizers = [
         (module, module.enabled)
@@ -1236,7 +1280,8 @@ def calibrate_clip_patch(model, image_batches, weight_bits, *, candidates=128,
     return w_scale[:, None, None, None], w_zero[:, None, None, None]
 
 
-def calibrate_clip_attention_matmuls(model, image_batches, tokens, bits, *, token_wise):
+def calibrate_clip_attention_matmuls(model, image_batches, tokens, bits, *, token_wise,
+                                   quantize_image=True, quantize_text=True):
     """Calibrate attention matmul operands from raw valid images and text prompts."""
     if not isinstance(tokens, torch.Tensor) or tokens.ndim != 2 or tokens.numel() == 0:
         raise ValueError("A non-empty batch of CLIP text tokens is required")
@@ -1257,9 +1302,8 @@ def calibrate_clip_attention_matmuls(model, image_batches, tokens, bits, *, toke
     try:
         for module, _ in quantizers:
             module.enabled = False
-        for encoder, transformer in (
-            ("image", model.visual.transformer),
-            ("text", model.transformer),
+        for encoder, _prefix, transformer in _clip_quantization_transformers(
+            model, quantize_image, quantize_text
         ):
             for block in transformer.resblocks:
                 attention = block.attn
@@ -1311,18 +1355,22 @@ def calibrate_clip_attention_matmuls(model, image_batches, tokens, bits, *, toke
             setattr(attention, name, quantizer)
 
 
-def prepare_clip_quantization(model, image_batches, tokens, weight_bits, activation_bits, *, token_wise):
+def prepare_clip_quantization(model, image_batches, tokens, weight_bits, activation_bits, *, token_wise,
+                              quantize_image=True, quantize_text=True):
     """Prepare calibrated grids; blocks are enabled as reconstruction progresses."""
     image_batches = tuple(image_batches)
+    scope = {"quantize_image": quantize_image, "quantize_text": quantize_text}
+    _clip_quantization_transformers(model, **scope)
     if weight_bits == activation_bits:
-        reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits)
-    wrap_clip_activation_sites(model)
+        reparameterize_clip_layernorms(model, image_batches, tokens, activation_bits, **scope)
+    wrap_clip_activation_sites(model, **scope)
     grids = calibrate_clip_linears(
-        model, image_batches, tokens, weight_bits, activation_bits, token_wise=token_wise
+        model, image_batches, tokens, weight_bits, activation_bits, token_wise=token_wise, **scope
     )
-    grids["visual.conv1.weight"] = calibrate_clip_patch(model, image_batches, weight_bits)
+    if quantize_image:
+        grids["visual.conv1.weight"] = calibrate_clip_patch(model, image_batches, weight_bits)
     calibrate_clip_attention_matmuls(
-        model, image_batches, tokens, activation_bits, token_wise=token_wise
+        model, image_batches, tokens, activation_bits, token_wise=token_wise, **scope
     )
     check_activation_quantizer_state(
         ((name, module) for name, module in model.named_modules()
@@ -1339,7 +1387,8 @@ def prepare_clip_quantization(model, image_batches, tokens, weight_bits, activat
 def reconstruct_clip_projection(
     model, teacher, encoder, image_batches, tokens, weight_grid, *, weight_bits,
     iterations, batch_size, learning_rate, regularization, beta_start, beta_end,
-    warmup_fraction, normalize_loss=False,
+    warmup_fraction, normalize_loss=False, rounding_state=None,
+    learn_activation_scales=True,
 ):
     """Adapt the released head KL reconstruction to CLIP's normalized embeddings."""
     if encoder not in ("image", "text"):
@@ -1415,15 +1464,19 @@ def reconstruct_clip_projection(
     student_scale = model.logit_scale.exp().detach().float()
     activation.enabled = True
     activation.qdrop_enabled = True
-    activation.scale.requires_grad_(True)
+    activation.scale.requires_grad_(learn_activation_scales)
     named_activations = [(activation_name, activation)]
     if not hasattr(model, "activation_scale_projection"):
         _initialize_activation_scale_projection(model)
     check_activation_quantizer_state(named_activations, phase="projection_initialization")
     weight_optimizer = torch.optim.Adam([rounder.alpha], lr=learning_rate)
-    activation_optimizer = torch.optim.Adam([activation.scale], lr=4e-5)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-        activation_optimizer, T_max=iterations, eta_min=0.0
+    activation_optimizer = (
+        torch.optim.Adam([activation.scale], lr=4e-5) if learn_activation_scales else None
+    )
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(
+            activation_optimizer, T_max=iterations, eta_min=0.0
+        ) if activation_optimizer is not None else None
     )
     initial_loss = None
     for step in range(iterations):
@@ -1482,7 +1535,8 @@ def reconstruct_clip_projection(
             activation_parameters=[activation.scale],
         )
         weight_optimizer.zero_grad(set_to_none=True)
-        activation_optimizer.zero_grad(set_to_none=True)
+        if activation_optimizer is not None:
+            activation_optimizer.zero_grad(set_to_none=True)
         loss.backward()
         check_activation_quantizer_state(
             named_activations, phase="projection_backward", iteration=step + 1,
@@ -1490,12 +1544,13 @@ def reconstruct_clip_projection(
             loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
         )
         weight_optimizer.step()
-        activation_optimizer.step()
-        project_activation_scales(
-            model, named_activations, phase="projection_optimizer_step", iteration=step + 1,
-            loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
-        )
-        scheduler.step()
+        if activation_optimizer is not None:
+            activation_optimizer.step()
+            project_activation_scales(
+                model, named_activations, phase="projection_optimizer_step", iteration=step + 1,
+                loss=loss, inputs=mixed, weight_parameters=[rounder.alpha],
+            )
+            scheduler.step()
     activation.qdrop_enabled = False
     with torch.no_grad():
         value = rounder(hard=True).transpose(0, 1).to(weight.dtype)
@@ -1509,6 +1564,10 @@ def reconstruct_clip_projection(
     setattr(owner, parameter_name + "_quantization_grid", WeightQuantizationGrid(
         weight_bits, rounder.scale.transpose(0, 1), rounder.zero_point.transpose(0, 1)
     ))
+    if rounding_state is not None:
+        rounding_state["visual.proj" if encoder == "image" else "text_projection"] = (
+            rounder.export_rounding(transpose=True)
+        )
 
 
 def recalibrate_clip_activations(model, image_batches, tokens, weight_bits, activation_bits, *, token_wise):
@@ -1544,12 +1603,27 @@ def recalibrate_clip_activations(model, image_batches, tokens, weight_bits, acti
     return verify_clip_activation_quantization(model, activation_bits)
 
 
-def verify_clip_activation_quantization(model, activation_bits):
-    """Validate both CLIP encoders' inference quantizers and return their bits."""
+def _verify_unselected_clip_encoders(model, quantize_image, quantize_text):
+    _clip_quantization_transformers(model, quantize_image, quantize_text)
+    for name, module in model.named_modules():
+        if not name:
+            continue
+        selected = quantize_image if name == "visual" or name.startswith("visual.") else quantize_text
+        if not selected and isinstance(module, (
+            AffineActivationQuantizer, WeightQuantizationGrid, ActivationQuantizedLinear,
+            ActivationQuantizedConv2d, CLIPQuantizedAttention,
+        )):
+            raise ValueError(f"Unselected encoder contains a quantization module: {name}")
+
+
+def verify_clip_activation_quantization(model, activation_bits, *,
+                                       quantize_image=True, quantize_text=True):
+    """Validate selected encoders and reject quantizers in unselected encoders."""
     if (isinstance(activation_bits, bool) or not isinstance(activation_bits, int)
             or not 2 <= activation_bits <= 16):
         raise ValueError("activation_bits must be an integer from 2 through 16")
     inventory = {}
+    _verify_unselected_clip_encoders(model, quantize_image, quantize_text)
 
     def record(name, quantizer, expected_bits):
         if not isinstance(quantizer, AffineActivationQuantizer):
@@ -1561,15 +1635,16 @@ def verify_clip_activation_quantization(model, activation_bits):
             raise ValueError(f"{name} has an invalid activation zero point")
         inventory[name] = quantizer.bits
 
-    conv = model.visual.conv1
-    if not isinstance(conv, ActivationQuantizedConv2d):
-        raise ValueError("Image patch convolution has no activation quantizer")
-    record("visual.conv1.input", conv.input_quantizer, 8)
-    record("visual.proj.input", getattr(model.visual, "projection_input_quantizer", None), activation_bits)
-    record("text_projection.input", getattr(model, "text_projection_input_quantizer", None), activation_bits)
-    for prefix, transformer in (
-        ("visual.transformer", model.visual.transformer),
-        ("transformer", model.transformer),
+    if quantize_image:
+        conv = model.visual.conv1
+        if not isinstance(conv, ActivationQuantizedConv2d):
+            raise ValueError("Image patch convolution has no activation quantizer")
+        record("visual.conv1.input", conv.input_quantizer, 8)
+        record("visual.proj.input", getattr(model.visual, "projection_input_quantizer", None), activation_bits)
+    if quantize_text:
+        record("text_projection.input", getattr(model, "text_projection_input_quantizer", None), activation_bits)
+    for _encoder, prefix, transformer in _clip_quantization_transformers(
+        model, quantize_image, quantize_text
     ):
         if not len(transformer.resblocks):
             raise ValueError(f"{prefix} has no transformer blocks")
@@ -1614,9 +1689,10 @@ def requantize_corp_projection_weights(model, weight_bits):
     return {name: report for name, _layer, _value, report in updates}
 
 
-def verify_clip_weight_quantization(model, weight_bits):
+def verify_clip_weight_quantization(model, weight_bits, *, quantize_image=True, quantize_text=True):
     """Verify all requested CLIP weights against persisted quantization grids."""
     inventory = {}
+    _verify_unselected_clip_encoders(model, quantize_image, quantize_text)
 
     def record(name, owner, parameter_name):
         weight = getattr(owner, parameter_name)
@@ -1628,12 +1704,13 @@ def verify_clip_weight_quantization(model, weight_bits):
             raise ValueError(f"{name} contains values outside its {weight_bits}-bit grid: {result}")
         inventory[name] = result
 
-    record("visual.conv1.weight", model.visual.conv1, "weight")
-    record("visual.proj", model.visual, "proj")
-    record("text_projection", model, "text_projection")
-    for prefix, transformer in (
-        ("visual.transformer", model.visual.transformer),
-        ("transformer", model.transformer),
+    if quantize_image:
+        record("visual.conv1.weight", model.visual.conv1, "weight")
+        record("visual.proj", model.visual, "proj")
+    if quantize_text:
+        record("text_projection", model, "text_projection")
+    for _encoder, prefix, transformer in _clip_quantization_transformers(
+        model, quantize_image, quantize_text
     ):
         if not len(transformer.resblocks):
             raise ValueError(f"{prefix} has no transformer blocks")

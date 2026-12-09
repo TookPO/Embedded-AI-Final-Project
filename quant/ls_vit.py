@@ -248,6 +248,8 @@ def _reconstruct_block(
     eps,
     weight_grids,
     sample_dim=1,
+    rounding_state=None,
+    learn_activation_scales=True,
 ):
     device = next(model.parameters()).device
     inputs = _capture_inputs(model, encoder, image_batches, tokens, block, sample_dim)
@@ -269,7 +271,7 @@ def _reconstruct_block(
     activation_quantizers = [module for _, module in named_activations]
     check_activation_quantizer_state(named_activations, phase="LS-ViT/reconstruction_initialization")
     for quantizer in activation_quantizers:
-        quantizer.scale.requires_grad_(True)
+        quantizer.scale.requires_grad_(learn_activation_scales)
         quantizer.enabled = True
         quantizer.qdrop_enabled = True
     pairs = _collect_pairs(
@@ -285,7 +287,7 @@ def _reconstruct_block(
     )
     activation_optimizer = (
         torch.optim.Adam([quantizer.scale for quantizer in activation_quantizers], lr=4e-5)
-        if activation_quantizers else None
+        if activation_quantizers and learn_activation_scales else None
     )
     activation_scheduler = (
         torch.optim.lr_scheduler.CosineAnnealingLR(activation_optimizer, T_max=iterations, eta_min=0.0)
@@ -391,6 +393,8 @@ def _reconstruct_block(
                     weight_bits, quantizer.scale.reshape(grid_shape),
                     quantizer.zero_point.reshape(grid_shape),
                 ))
+            if rounding_state is not None:
+                rounding_state[block_name + "." + name] = quantizer.export_rounding()
 
 
 def _quantize_encoder(
@@ -477,8 +481,8 @@ def quantize_ls_vit(
         or not 2 <= activation_bits <= 16
     ):
         raise ValueError("activation_bits must be None or an integer from 2 through 16")
-    if activation_bits is not None and not (quantize_image and quantize_text):
-        raise ValueError("W/A calibration requires both CLIP encoders")
+    if activation_bits is not None and not (quantize_image or quantize_text):
+        raise ValueError("W/A calibration requires at least one CLIP encoder")
     numeric = (learning_rate, regularization_weight, beta_start, beta_end,
                warmup_fraction, temperature, eps)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
@@ -515,12 +519,23 @@ def quantize_ls_vit(
 
     teacher = copy.deepcopy(model).eval()
     result = copy.deepcopy(model).eval()
+    frozen_parameters = []
+    if not quantize_text:
+        for name, parameter in result.named_parameters():
+            if not name.startswith("visual."):
+                frozen_parameters.append((parameter, parameter.requires_grad))
+                parameter.requires_grad_(False)
+    if not quantize_image:
+        for parameter in result.visual.parameters():
+            frozen_parameters.append((parameter, parameter.requires_grad))
+            parameter.requires_grad_(False)
     device = next(result.parameters()).device
     tokens = calibration_tokens.to(device=device, dtype=torch.long)
     weight_grids = None
     if activation_bits is not None:
         weight_grids = prepare_clip_quantization(
-            result, image_batches, tokens, weight_bits, activation_bits, token_wise=True
+            result, image_batches, tokens, weight_bits, activation_bits, token_wise=True,
+            quantize_image=quantize_image, quantize_text=quantize_text,
         )
     options = dict(
         weight_bits=weight_bits,
@@ -563,8 +578,13 @@ def quantize_ls_vit(
                     projection("text")
         else:
             _quantize_encoder(result, teacher, "text", optim_batches, tokens, **options)
+            if weight_grids is not None:
+                projection("text")
     if weight_grids is not None:
-        verify_clip_activation_quantization(result, activation_bits)
-        verify_clip_weight_quantization(result, weight_bits)
+        scope = {"quantize_image": quantize_image, "quantize_text": quantize_text}
+        verify_clip_activation_quantization(result, activation_bits, **scope)
+        verify_clip_weight_quantization(result, weight_bits, **scope)
         summarize_activation_scale_projection(result, "LS-ViT")
+    for parameter, requires_grad in frozen_parameters:
+        parameter.requires_grad_(requires_grad)
     return result

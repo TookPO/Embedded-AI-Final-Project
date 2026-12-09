@@ -512,10 +512,11 @@ def _prepare_dataset(data_root, preprocess, seed, config):
 
 
 def _run_pruner(name, model, images, tokens, config):
+    selection = config["pruning_options"].get(name, {})
     options = {
         "pruning_ratio": config["pruning_ratio"],
-        "prune_image": True,
-        "prune_text": True,
+        "prune_image": selection.get("prune_image", True),
+        "prune_text": selection.get("prune_text", True),
         "batch_size": config["method_batch_size"],
     }
     if name == "SnapViT":
@@ -547,12 +548,13 @@ def _run_pruner(name, model, images, tokens, config):
 
 
 def _run_quantizer(name, model, images, optimization_images, tokens, config):
+    selection = config["quantization_options"][name]
     options = {
         "weight_bits": config["weight_bits"],
         "activation_bits": config["activation_bits"],
         "optimization_images": optimization_images,
-        "quantize_image": True,
-        "quantize_text": True,
+        "quantize_image": selection["quantize_image"],
+        "quantize_text": selection["quantize_text"],
         "iterations": config["quant_iterations"],
         "batch_size": config["method_batch_size"],
     }
@@ -581,7 +583,7 @@ def _run_quantizer(name, model, images, optimization_images, tokens, config):
     raise ValueError(f"Unknown quantization method: {name}")
 
 
-def _quantization_scopes(method):
+def _quantization_scopes(method, *, quantize_image=True, quantize_text=True):
     if method in ("APHQ-ViT", "FIMA-Q", "LS-ViT"):
         suffixes = (
             "attn.in_proj_weight",
@@ -597,7 +599,53 @@ def _quantization_scopes(method):
         )
     else:
         raise ValueError(f"Unknown quantization method: {method}")
-    return {"image": image_paths, "text": text_paths}
+    return {
+        "image": image_paths if quantize_image else (),
+        "text": text_paths if quantize_text else (),
+    }
+
+
+def _verify_fp32_text_preserved(model, baseline):
+    def text_modules(value):
+        return {
+            name: type(module) for name, module in value.named_modules()
+            if name and name != "visual" and not name.startswith("visual.")
+        }
+
+    if text_modules(model) != text_modules(baseline):
+        raise ValueError("FP32 text encoder module structure changed")
+    reference = {
+        name: tensor for name, tensor in baseline.state_dict().items()
+        if not name.startswith("visual.")
+    }
+    current = {
+        name: tensor for name, tensor in model.state_dict().items()
+        if not name.startswith("visual.")
+    }
+    if current.keys() != reference.keys():
+        raise ValueError("FP32 text encoder state keys changed")
+    for name, tensor in current.items():
+        if tensor.is_floating_point() and tensor.dtype != torch.float32:
+            raise ValueError(f"Text encoder tensor is not FP32: {name}")
+        if tensor.dtype != reference[name].dtype or not torch.equal(tensor, reference[name]):
+            raise ValueError(f"FP32 text encoder tensor changed: {name}")
+    return {"dtype": "torch.float32", "unchanged": True, "quantizers": 0}
+
+
+def _verify_corp_mlp_selection(model, baseline, config):
+    options = config["pruning_options"]["CORP"]
+    for encoder, current, original in (
+        ("image", model.visual.transformer, baseline.visual.transformer),
+        ("text", model.transformer, baseline.transformer),
+    ):
+        if len(current.resblocks) != len(original.resblocks):
+            raise ValueError(f"CORP changed the {encoder} block count")
+        for index, (block, source) in enumerate(zip(current.resblocks, original.resblocks)):
+            width = source.mlp.c_fc.out_features
+            removed = int(width * config["pruning_ratio"]) if options[f"prune_{encoder}"] else 0
+            if (block.mlp.c_fc.out_features != width - removed
+                    or block.mlp.c_proj.in_features != width - removed):
+                raise ValueError(f"Unexpected CORP MLP width for {encoder} block {index}")
 
 
 def _final_quantization_grid_status(order, pruning_method, pruning_ratio):
@@ -738,6 +786,7 @@ def _metrics(model, baseline, loader, tokens, device, config, cache_root, labels
         "Run quantization precision": {
             "weight_bits": config["weight_bits"],
             "activation_bits": config["activation_bits"],
+            **labels.get("quantization_encoder_scope", {}),
         },
         "MLP neurons kept (image/text)": {
             "image": retained_neurons["image"],
@@ -976,6 +1025,9 @@ def _save_pruned_weight_artifact(cache_root, directory, model, model_sha, descri
 
 def _pruning_only_result(model, model_sha, baseline, loader, tokens, device, config, directory,
                          labels, common_manifest, code_fingerprint, experiment_id, pruning_method):
+    text_verification = None
+    if config["pruning_options"].get(pruning_method, {}).get("prune_text") is False:
+        text_verification = _verify_fp32_text_preserved(model, baseline)
     result_path = directory / "stage_1_result.json"
     identity = {
         "schema_version": SCHEMA_VERSION,
@@ -1000,6 +1052,10 @@ def _pruning_only_result(model, model_sha, baseline, loader, tokens, device, con
         "activation_setting": "not quantized",
         "final_fake_quant_grid_status": "not quantized (pruning-only stage_1)",
     }
+    pruning_options = config["pruning_options"].get(pruning_method, {})
+    for encoder in ("image", "text"):
+        if pruning_options.get(f"prune_{encoder}") is False:
+            stage_labels[f"{encoder}_weight_setting"] = "FP32; unpruned (not quantized)"
     # Evaluation draws DataLoader seeds from the global RNG; restore so stage_2 is unchanged.
     rng_state = _rng_state()
     try:
@@ -1016,6 +1072,8 @@ def _pruning_only_result(model, model_sha, baseline, loader, tokens, device, con
     result["pruning_method"] = pruning_method
     result["quantization_method"] = None
     result["order"] = "pruning_then_quant"
+    if text_verification is not None:
+        result["Text FP32 verification"] = text_verification
     _atomic_json(result_path, result)
     print(f"Pruning-only (stage_1) Top-1: {result['Top-1 accuracy (%)']:.3f}% | {result_path}")
     return result
@@ -1063,7 +1121,25 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
     pruning_only_result = None
     shared_quantization_sha = None
     main_quant_artifact = None
-    quantization_scopes = _quantization_scopes(quant_method)
+    quantization_options = config["quantization_options"][quant_method]
+    encoder_scope = {
+        key: quantization_options[key] for key in ("quantize_image", "quantize_text")
+    }
+    quantization_scopes = _quantization_scopes(quant_method, **encoder_scope)
+    preserve_text = (
+        pruning_method == "CORP"
+        and not config["pruning_options"]["CORP"]["prune_text"]
+        and not encoder_scope["quantize_text"]
+    )
+
+    def verify_stage(value, quantized):
+        if quantized:
+            verify_clip_activation_quantization(value, config["activation_bits"], **encoder_scope)
+            verify_clip_weight_quantization(value, config["weight_bits"], **encoder_scope)
+        if preserve_text:
+            _verify_fp32_text_preserved(value, baseline)
+        if pruning_method == "CORP" and order == "pruning_then_quant":
+            _verify_corp_mlp_selection(value, baseline, config)
     setting_scope = "patch, attention, MLP and projection weights"
     labels = {
         "label": f"quant_only / {quant_method}" if quant_only else f"{order} / {pruning_method} + {quant_method}",
@@ -1087,6 +1163,16 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         "evaluation_subset_id": common_manifest["evaluation_subset_id"],
         "class_tokens_sha256": common_manifest["class_tokens_sha256"],
     }
+    if not all(encoder_scope.values()):
+        labels["quantization_encoder_scope"] = encoder_scope
+        for encoder in ("image", "text"):
+            if not encoder_scope[f"quantize_{encoder}"]:
+                labels[f"{encoder}_weight_setting"] = "FP32; not quantized"
+        labels["activation_setting"] = (
+            f"image A{config['activation_bits']} fake; patch input A8; text FP32; FP arithmetic"
+            if encoder_scope["quantize_image"]
+            else f"image FP32; text A{config['activation_bits']} fake; FP arithmetic"
+        )
 
     for stage_number, (kind, method) in enumerate(method_order, start=1):
         if (evaluate_pruning_only and not quant_only and order == "pruning_then_quant"
@@ -1139,9 +1225,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         )
         if cached is not None:
             current_model, restored_rng, previous_sha = cached
-            if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
-                verify_clip_activation_quantization(current_model, config["activation_bits"])
-                verify_clip_weight_quantization(current_model, config["weight_bits"])
+            verify_stage(
+                current_model, kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2)
+            )
             _restore_rng_state(restored_rng)
             if stage_number == 1:
                 stage_1_rng = restored_rng
@@ -1195,6 +1281,7 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                 )
                 if current_model is None:
                     raise RuntimeError(f"Stage 1 cache is missing for {experiment_id}")
+                verify_stage(current_model, method_order[0][0] == "quantization")
                 _restore_rng_state(restored_rng)
                 stage_1_rng = restored_rng
             else:
@@ -1215,9 +1302,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
                 output_model = _run_quantizer(
                     method, stage_input, images, optimization_images, tokens, config
                 )
-            if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
-                verify_clip_activation_quantization(output_model, config["activation_bits"])
-                verify_clip_weight_quantization(output_model, config["weight_bits"])
+            verify_stage(
+                output_model, kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2)
+            )
         except (RuntimeError, ValueError) as error:
             failure = {
                 **descriptor,
@@ -1255,9 +1342,9 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         current_model, _, loaded_sha = loaded
         if loaded_sha != previous_sha:
             raise RuntimeError(f"Saved stage checksum changed for {experiment_id}")
-        if kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2):
-            verify_clip_activation_quantization(current_model, config["activation_bits"])
-            verify_clip_weight_quantization(current_model, config["weight_bits"])
+        verify_stage(
+            current_model, kind == "quantization" or (order == "quant_then_pruning" and stage_number == 2)
+        )
         if stage_number == 2:
             del stage_input
         if stage_number == 1:
@@ -1306,8 +1393,14 @@ def _experiment(model, baseline, order, pruning_method, quant_method, images, op
         result["pruned_weight_artifact"] = _save_pruned_weight_artifact(
             cache_root, directory, current_model, previous_sha, descriptor
         )
-    result["Weight grid verification"] = verify_clip_weight_quantization(current_model, config["weight_bits"])
-    result["Activation quantizer verification"] = verify_clip_activation_quantization(current_model, config["activation_bits"])
+    result["Weight grid verification"] = verify_clip_weight_quantization(
+        current_model, config["weight_bits"], **encoder_scope
+    )
+    result["Activation quantizer verification"] = verify_clip_activation_quantization(
+        current_model, config["activation_bits"], **encoder_scope
+    )
+    if preserve_text:
+        result["Text FP32 verification"] = _verify_fp32_text_preserved(current_model, baseline)
     result["activation_scale_projection"] = getattr(current_model, "activation_scale_projection", None)
     result["Post-pruning quantization"] = (
         "CORP compensation, saved-grid weight requantization, then valid-set activation recalibration"
@@ -1355,6 +1448,10 @@ def run_ordered_experiments(
     copy_main_quant_model=True,
     stop_on_quant_failure=False,
     evaluate_pruning_only=True,
+    corp_prune_image=True,
+    corp_prune_text=True,
+    ls_vit_quantize_image=True,
+    ls_vit_quantize_text=True,
 ):
     if order not in ("pruning_then_quant", "quant_then_pruning"):
         raise ValueError(f"Unsupported compression order: {order}")
@@ -1366,9 +1463,21 @@ def run_ordered_experiments(
         ("copy_main_quant_model", copy_main_quant_model),
         ("stop_on_quant_failure", stop_on_quant_failure),
         ("evaluate_pruning_only", evaluate_pruning_only),
+        ("corp_prune_image", corp_prune_image),
+        ("corp_prune_text", corp_prune_text),
+        ("ls_vit_quantize_image", ls_vit_quantize_image),
+        ("ls_vit_quantize_text", ls_vit_quantize_text),
     ):
         if not isinstance(value, bool):
             raise ValueError(f"{name} must be a bool")
+    if not (corp_prune_image or corp_prune_text):
+        raise ValueError("At least one CORP encoder must be selected")
+    if not (ls_vit_quantize_image or ls_vit_quantize_text):
+        raise ValueError("At least one LS-ViT encoder must be selected")
+    if not all((corp_prune_image, corp_prune_text, ls_vit_quantize_image, ls_vit_quantize_text)):
+        if (order != "pruning_then_quant" or quant_only_method is not None
+                or main_quant_method is not None):
+            raise ValueError("Partial encoder selection requires CORP then LS-ViT")
     if quant_only_method is not None:
         if not isinstance(quant_only_method, str) or quant_only_method not in quantization_methods:
             raise ValueError("quant_only_method must be None, APHQ-ViT, FIMA-Q, or LS-ViT")
@@ -1409,6 +1518,9 @@ def run_ordered_experiments(
         for _, quant_method in selected_combinations
     ) and quant_only_method != main_quant_method:
         raise ValueError("main_quant_method must be included in selected_combinations")
+    if not all((corp_prune_image, corp_prune_text, ls_vit_quantize_image, ls_vit_quantize_text)):
+        if selected_combinations != (("CORP", "LS-ViT"),):
+            raise ValueError("Partial encoder selection supports only the CORP then LS-ViT pair")
     project_root = Path(project_root).expanduser().resolve()
     cache_root = Path(cache_root).expanduser().resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
@@ -1497,8 +1609,8 @@ def run_ordered_experiments(
         "pruning_options": {
             name: {
                 "pruning_ratio": pruning_ratio,
-                "prune_image": True,
-                "prune_text": True,
+                "prune_image": corp_prune_image if name == "CORP" else True,
+                "prune_text": corp_prune_text if name == "CORP" else True,
                 "method_batch_size": method_batch_size,
                 "evolution_steps": snapvit_evolution_steps if name == "SnapViT" else None,
                 "population_size": snapvit_population_size if name == "SnapViT" else None,
@@ -1510,8 +1622,8 @@ def run_ordered_experiments(
             name: {
                 "weight_bits": weight_bits,
                 "activation_bits": activation_bits,
-                "quantize_image": True,
-                "quantize_text": True,
+                "quantize_image": ls_vit_quantize_image if name == "LS-ViT" else True,
+                "quantize_text": ls_vit_quantize_text if name == "LS-ViT" else True,
                 "iterations": quant_iterations,
                 "method_batch_size": method_batch_size,
                 "fima_rank": fima_rank if name == "FIMA-Q" else None,
@@ -1696,15 +1808,23 @@ def _precision_title_suffix(results):
                for value in (weight_bits, activation_bits)):
             unknown = True
             continue
-        precisions.add((weight_bits, activation_bits))
+        quantize_image = precision.get("quantize_image", True)
+        quantize_text = precision.get("quantize_text", True)
+        if not isinstance(quantize_image, bool) or not isinstance(quantize_text, bool):
+            unknown = True
+            continue
+        precisions.add((weight_bits, activation_bits, quantize_image, quantize_text))
     if len(precisions) > 1:
         return "mixed precision"
     if unknown:
         return "mixed or unknown precision" if precisions else "precision unavailable"
     if not precisions:
         return "precision unavailable"
-    weight_bits, activation_bits = next(iter(precisions))
-    return f"W{weight_bits}A{activation_bits}"
+    weight_bits, activation_bits, quantize_image, quantize_text = next(iter(precisions))
+    scope = ", image only" if quantize_image and not quantize_text else (
+        ", text only" if quantize_text and not quantize_image else ""
+    )
+    return f"W{weight_bits}A{activation_bits}{scope}"
 
 
 def plot_comparison(results, title):
