@@ -10,3 +10,6 @@ __pycache__/
 *.zip
 models/*
 path/*
+# Nano export (regenerate with: python -m tools.export_nano_corp2ls_quar)
+/Nano_Project/model/*.npz
+.mcp.json

@@ -1,0 +1,1514 @@
+{
+  "model": "CORP+LS-ViT (CLIP ViT-B/32, image MLP CORP 20%, image W3A3 LS-ViT, text FP32)",
+  "checkpoint_sha256": "720d243c7d485fd6c78256ab3f8053ea012751db0ea531921cb35a037f7d0617",
+  "classes": [
+    "airplane",
+    "automobile",
+    "bird",
+    "cat",
+    "deer",
+    "dog",
+    "frog",
+    "horse",
+    "ship",
+    "truck"
+  ],
+  "prompt_template": "a photo of a {}",
+  "logit_scale": 100.00000762939453,
+  "input_resolution": 224,
+  "patch_size": 32,
+  "layers": 12,
+  "heads": 12,
+  "layernorm_eps": 1e-05,
+  "weight_bits": 3,
+  "activation_bits": 3,
+  "mlp_hidden": [
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458,
+    2458
+  ],
+  "weight_grids": {
+    "visual.conv1.weight": {
+      "shape": [
+        768,
+        3,
+        32,
+        32
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.proj": {
+      "shape": [
+        768,
+        512
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.0.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.0.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.0.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.0.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.1.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.1.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.1.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.1.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.2.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.2.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.2.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.2.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.3.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.3.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.3.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.3.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.4.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.4.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.4.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.4.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.5.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.5.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.5.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.5.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.6.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.6.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.6.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.6.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.7.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.7.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.7.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.7.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.8.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.8.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.8.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.8.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.9.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.9.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.9.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.9.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.10.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.10.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.10.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.10.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.11.attn.in_proj_weight": {
+      "shape": [
+        2304,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.11.attn.out_proj.weight": {
+      "shape": [
+        768,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.11.mlp.c_fc.weight": {
+      "shape": [
+        2458,
+        768
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    },
+    "visual.transformer.resblocks.11.mlp.c_proj.weight": {
+      "shape": [
+        768,
+        2458
+      ],
+      "bits": 3,
+      "dtype": "float32"
+    }
+  },
+  "activation_quantizers": {
+    "visual.conv1.input_quantizer": {
+      "bits": 8,
+      "shape": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.0.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.0.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.1.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.1.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.2.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.2.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.3.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.3.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.4.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.4.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.5.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.5.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.6.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.6.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.7.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.7.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.8.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.8.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.9.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.9.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.10.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.10.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.qkv_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.query_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.key_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        50
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.probability_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.value_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        12,
+        1,
+        64
+      ]
+    },
+    "visual.transformer.resblocks.11.attn.projection_input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.mlp.c_fc.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.transformer.resblocks.11.mlp.c_proj.input_quantizer": {
+      "bits": 3,
+      "shape": [
+        1,
+        50,
+        1
+      ]
+    },
+    "visual.projection_input_quantizer": {
+      "bits": 3,
+      "shape": []
+    }
+  },
+  "float_parameters": [
+    "visual.class_embedding",
+    "visual.positional_embedding",
+    "visual.ln_pre.weight",
+    "visual.ln_pre.bias",
+    "visual.transformer.resblocks.0.attn.in_proj_bias",
+    "visual.transformer.resblocks.0.attn.out_proj.bias",
+    "visual.transformer.resblocks.0.ln_1.weight",
+    "visual.transformer.resblocks.0.ln_1.bias",
+    "visual.transformer.resblocks.0.mlp.c_fc.bias",
+    "visual.transformer.resblocks.0.mlp.c_proj.bias",
+    "visual.transformer.resblocks.0.ln_2.weight",
+    "visual.transformer.resblocks.0.ln_2.bias",
+    "visual.transformer.resblocks.1.attn.in_proj_bias",
+    "visual.transformer.resblocks.1.attn.out_proj.bias",
+    "visual.transformer.resblocks.1.ln_1.weight",
+    "visual.transformer.resblocks.1.ln_1.bias",
+    "visual.transformer.resblocks.1.mlp.c_fc.bias",
+    "visual.transformer.resblocks.1.mlp.c_proj.bias",
+    "visual.transformer.resblocks.1.ln_2.weight",
+    "visual.transformer.resblocks.1.ln_2.bias",
+    "visual.transformer.resblocks.2.attn.in_proj_bias",
+    "visual.transformer.resblocks.2.attn.out_proj.bias",
+    "visual.transformer.resblocks.2.ln_1.weight",
+    "visual.transformer.resblocks.2.ln_1.bias",
+    "visual.transformer.resblocks.2.mlp.c_fc.bias",
+    "visual.transformer.resblocks.2.mlp.c_proj.bias",
+    "visual.transformer.resblocks.2.ln_2.weight",
+    "visual.transformer.resblocks.2.ln_2.bias",
+    "visual.transformer.resblocks.3.attn.in_proj_bias",
+    "visual.transformer.resblocks.3.attn.out_proj.bias",
+    "visual.transformer.resblocks.3.ln_1.weight",
+    "visual.transformer.resblocks.3.ln_1.bias",
+    "visual.transformer.resblocks.3.mlp.c_fc.bias",
+    "visual.transformer.resblocks.3.mlp.c_proj.bias",
+    "visual.transformer.resblocks.3.ln_2.weight",
+    "visual.transformer.resblocks.3.ln_2.bias",
+    "visual.transformer.resblocks.4.attn.in_proj_bias",
+    "visual.transformer.resblocks.4.attn.out_proj.bias",
+    "visual.transformer.resblocks.4.ln_1.weight",
+    "visual.transformer.resblocks.4.ln_1.bias",
+    "visual.transformer.resblocks.4.mlp.c_fc.bias",
+    "visual.transformer.resblocks.4.mlp.c_proj.bias",
+    "visual.transformer.resblocks.4.ln_2.weight",
+    "visual.transformer.resblocks.4.ln_2.bias",
+    "visual.transformer.resblocks.5.attn.in_proj_bias",
+    "visual.transformer.resblocks.5.attn.out_proj.bias",
+    "visual.transformer.resblocks.5.ln_1.weight",
+    "visual.transformer.resblocks.5.ln_1.bias",
+    "visual.transformer.resblocks.5.mlp.c_fc.bias",
+    "visual.transformer.resblocks.5.mlp.c_proj.bias",
+    "visual.transformer.resblocks.5.ln_2.weight",
+    "visual.transformer.resblocks.5.ln_2.bias",
+    "visual.transformer.resblocks.6.attn.in_proj_bias",
+    "visual.transformer.resblocks.6.attn.out_proj.bias",
+    "visual.transformer.resblocks.6.ln_1.weight",
+    "visual.transformer.resblocks.6.ln_1.bias",
+    "visual.transformer.resblocks.6.mlp.c_fc.bias",
+    "visual.transformer.resblocks.6.mlp.c_proj.bias",
+    "visual.transformer.resblocks.6.ln_2.weight",
+    "visual.transformer.resblocks.6.ln_2.bias",
+    "visual.transformer.resblocks.7.attn.in_proj_bias",
+    "visual.transformer.resblocks.7.attn.out_proj.bias",
+    "visual.transformer.resblocks.7.ln_1.weight",
+    "visual.transformer.resblocks.7.ln_1.bias",
+    "visual.transformer.resblocks.7.mlp.c_fc.bias",
+    "visual.transformer.resblocks.7.mlp.c_proj.bias",
+    "visual.transformer.resblocks.7.ln_2.weight",
+    "visual.transformer.resblocks.7.ln_2.bias",
+    "visual.transformer.resblocks.8.attn.in_proj_bias",
+    "visual.transformer.resblocks.8.attn.out_proj.bias",
+    "visual.transformer.resblocks.8.ln_1.weight",
+    "visual.transformer.resblocks.8.ln_1.bias",
+    "visual.transformer.resblocks.8.mlp.c_fc.bias",
+    "visual.transformer.resblocks.8.mlp.c_proj.bias",
+    "visual.transformer.resblocks.8.ln_2.weight",
+    "visual.transformer.resblocks.8.ln_2.bias",
+    "visual.transformer.resblocks.9.attn.in_proj_bias",
+    "visual.transformer.resblocks.9.attn.out_proj.bias",
+    "visual.transformer.resblocks.9.ln_1.weight",
+    "visual.transformer.resblocks.9.ln_1.bias",
+    "visual.transformer.resblocks.9.mlp.c_fc.bias",
+    "visual.transformer.resblocks.9.mlp.c_proj.bias",
+    "visual.transformer.resblocks.9.ln_2.weight",
+    "visual.transformer.resblocks.9.ln_2.bias",
+    "visual.transformer.resblocks.10.attn.in_proj_bias",
+    "visual.transformer.resblocks.10.attn.out_proj.bias",
+    "visual.transformer.resblocks.10.ln_1.weight",
+    "visual.transformer.resblocks.10.ln_1.bias",
+    "visual.transformer.resblocks.10.mlp.c_fc.bias",
+    "visual.transformer.resblocks.10.mlp.c_proj.bias",
+    "visual.transformer.resblocks.10.ln_2.weight",
+    "visual.transformer.resblocks.10.ln_2.bias",
+    "visual.transformer.resblocks.11.attn.in_proj_bias",
+    "visual.transformer.resblocks.11.attn.out_proj.bias",
+    "visual.transformer.resblocks.11.ln_1.weight",
+    "visual.transformer.resblocks.11.ln_1.bias",
+    "visual.transformer.resblocks.11.mlp.c_fc.bias",
+    "visual.transformer.resblocks.11.mlp.c_proj.bias",
+    "visual.transformer.resblocks.11.ln_2.weight",
+    "visual.transformer.resblocks.11.ln_2.bias",
+    "visual.ln_post.weight",
+    "visual.ln_post.bias"
+  ],
+  "quar": {
+    "statics_file": "CORP+LS-ViT__s47__cumulative__20261209-135825.pt",
+    "segment": "clean",
+    "segment_bc": 80,
+    "estimator": "cumulative",
+    "ema_alpha": null,
+    "lambdas": {
+      "visual.transformer.resblocks.8.attn.qkv_input_quantizer": 0.5,
+      "visual.transformer.resblocks.8.attn.projection_input_quantizer": 0.5,
+      "visual.transformer.resblocks.8.mlp.c_fc.input_quantizer": 0.5,
+      "visual.transformer.resblocks.8.mlp.c_proj.input_quantizer": 0.5,
+      "visual.transformer.resblocks.9.attn.qkv_input_quantizer": 0.5,
+      "visual.transformer.resblocks.9.attn.projection_input_quantizer": 0.5,
+      "visual.transformer.resblocks.9.mlp.c_fc.input_quantizer": 0.5,
+      "visual.transformer.resblocks.9.mlp.c_proj.input_quantizer": 0.5,
+      "visual.transformer.resblocks.10.attn.qkv_input_quantizer": 0.5,
+      "visual.transformer.resblocks.10.attn.projection_input_quantizer": 0.5,
+      "visual.transformer.resblocks.10.mlp.c_fc.input_quantizer": 0.5,
+      "visual.transformer.resblocks.10.mlp.c_proj.input_quantizer": 0.5,
+      "visual.transformer.resblocks.11.attn.qkv_input_quantizer": 0.5,
+      "visual.transformer.resblocks.11.attn.projection_input_quantizer": 0.5,
+      "visual.transformer.resblocks.11.mlp.c_fc.input_quantizer": 0.5,
+      "visual.transformer.resblocks.11.mlp.c_proj.input_quantizer": 0.5,
+      "visual.projection_input_quantizer": 1.0
+    },
+    "clip": 3.0,
+    "eps": 1e-06,
+    "sites": [
+      "visual.transformer.resblocks.8.attn.qkv_input_quantizer",
+      "visual.transformer.resblocks.8.attn.projection_input_quantizer",
+      "visual.transformer.resblocks.8.mlp.c_fc.input_quantizer",
+      "visual.transformer.resblocks.8.mlp.c_proj.input_quantizer",
+      "visual.transformer.resblocks.9.attn.qkv_input_quantizer",
+      "visual.transformer.resblocks.9.attn.projection_input_quantizer",
+      "visual.transformer.resblocks.9.mlp.c_fc.input_quantizer",
+      "visual.transformer.resblocks.9.mlp.c_proj.input_quantizer",
+      "visual.transformer.resblocks.10.attn.qkv_input_quantizer",
+      "visual.transformer.resblocks.10.attn.projection_input_quantizer",
+      "visual.transformer.resblocks.10.mlp.c_fc.input_quantizer",
+      "visual.transformer.resblocks.10.mlp.c_proj.input_quantizer",
+      "visual.transformer.resblocks.11.attn.qkv_input_quantizer",
+      "visual.transformer.resblocks.11.attn.projection_input_quantizer",
+      "visual.transformer.resblocks.11.mlp.c_fc.input_quantizer",
+      "visual.transformer.resblocks.11.mlp.c_proj.input_quantizer",
+      "visual.projection_input_quantizer"
+    ],
+    "state": {
+      "visual.transformer.resblocks.8.attn.qkv_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.8.attn.projection_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.8.mlp.c_fc.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.8.mlp.c_proj.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 2458
+      },
+      "visual.transformer.resblocks.9.attn.qkv_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.9.attn.projection_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.9.mlp.c_fc.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.9.mlp.c_proj.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 2458
+      },
+      "visual.transformer.resblocks.10.attn.qkv_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.10.attn.projection_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.10.mlp.c_fc.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.10.mlp.c_proj.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 2458
+      },
+      "visual.transformer.resblocks.11.attn.qkv_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.11.attn.projection_input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.11.mlp.c_fc.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 768
+      },
+      "visual.transformer.resblocks.11.mlp.c_proj.input_quantizer": {
+        "type": "local",
+        "bc": 80,
+        "n_channels": 2458
+      },
+      "visual.projection_input_quantizer": {
+        "type": "global",
+        "bc": 80,
+        "n_channels": 768
+      }
+    },
+    "source_dataset": "CINIC-10 valid",
+    "source_images": 90000
+  }
+}
