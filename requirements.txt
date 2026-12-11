@@ -1,0 +1,12 @@
+torch
+torchvision
+numpy
+scipy
+pillow
+ftfy
+regex
+tqdm
+packaging
+notebook
+ipykernel
+matplotlib
