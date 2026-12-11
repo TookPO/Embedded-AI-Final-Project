@@ -16,9 +16,7 @@ from torchvision.datasets import ImageFolder
 
 import clip
 from clip.clip import _transform
-from pruning.apoz import prune_apoz
 from pruning.corp import prune_corp
-from pruning.snapvit import prune_snapvit
 from quant.activation_quant import (
     ReconstructionNonFiniteError,
     recalibrate_clip_activations,
@@ -26,9 +24,6 @@ from quant.activation_quant import (
     verify_clip_activation_quantization,
     verify_clip_weight_quantization,
 )
-from quant.aphq_vit import quantize_aphq_vit
-from quant.baseline.rtn import quantize_rtn
-from quant.fima_q import quantize_fima_q
 from quant.ls_vit import quantize_ls_vit
 
 
@@ -74,14 +69,9 @@ def _source_fingerprint(project_root):
     paths = (
         "clip/clip.py",
         "clip/model.py",
-        "pruning/apoz.py",
         "pruning/corp.py",
-        "pruning/snapvit.py",
         "pruning/baseline/l1.py",
         "quant/activation_quant.py",
-        "quant/baseline/rtn.py",
-        "quant/aphq_vit.py",
-        "quant/fima_q.py",
         "quant/ls_vit.py",
         "caching/combination_runner.py",
     )
@@ -519,29 +509,12 @@ def _run_pruner(name, model, images, tokens, config):
         "prune_text": selection.get("prune_text", True),
         "batch_size": config["method_batch_size"],
     }
-    if name == "SnapViT":
-        return prune_snapvit(
-            model,
-            calibration_images=images,
-            class_tokens=tokens,
-            evolution_steps=config["snapvit_evolution_steps"],
-            population_size=config["snapvit_population_size"],
-            seed=config["seed"],
-            **options,
-        )
     if name == "CORP":
         return prune_corp(
             model,
             calibration_images=images,
             class_tokens=tokens,
             lambda_reg=config["corp_lambda_reg"],
-            **options,
-        )
-    if name == "APoZ":
-        return prune_apoz(
-            model,
-            calibration_images=images,
-            class_tokens=tokens,
             **options,
         )
     raise ValueError(f"Unknown pruning method: {name}")
@@ -558,21 +531,6 @@ def _run_quantizer(name, model, images, optimization_images, tokens, config):
         "iterations": config["quant_iterations"],
         "batch_size": config["method_batch_size"],
     }
-    if name == "APHQ-ViT":
-        return quantize_aphq_vit(
-            model,
-            calibration_images=images,
-            calibration_tokens=tokens,
-            **options,
-        )
-    if name == "FIMA-Q":
-        return quantize_fima_q(
-            model,
-            calibration_images=images,
-            calibration_tokens=tokens,
-            rank=config["fima_rank"],
-            **options,
-        )
     if name == "LS-ViT":
         return quantize_ls_vit(
             model,
@@ -1526,8 +1484,8 @@ def run_ordered_experiments(
     cache_root.mkdir(parents=True, exist_ok=True)
     required = (
         project_root / "clip" / "model.py",
-        project_root / "pruning" / "apoz.py",
-        project_root / "quant" / "aphq_vit.py",
+        project_root / "pruning" / "corp.py",
+        project_root / "quant" / "ls_vit.py",
     )
     if any(not path.is_file() for path in required):
         raise FileNotFoundError(f"Project root does not contain required CLIP/method files: {project_root}")
@@ -1684,28 +1642,8 @@ def run_ordered_experiments(
             baseline_labels,
         )
         results.append(baseline_result)
-        rtn = quantize_rtn(
-            baseline, weight_bits=weight_bits, activation_bits=activation_bits,
-            calibration_images=calibration_images, calibration_tokens=tokens,
-        ).eval()
-        rtn_labels = {
-            **baseline_labels,
-            "label": "RTN",
-            "image_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
-            "text_weight_setting": f"W{weight_bits} per-channel RTN fake; FP32 parameter storage",
-            "activation_setting": f"A{activation_bits} min-max fake; patch input A8; FP arithmetic",
-            "quantization_module_scope": _quantization_scopes("FIMA-Q"),
-            "final_fake_quant_grid_status": "verified on saved RTN grids",
-        }
-        rtn_result = _metrics(
-            rtn, baseline, evaluation_loader, tokens, device, config, cache_root, rtn_labels,
-        )
-        rtn_result["Weight grid verification"] = verify_clip_weight_quantization(rtn, weight_bits)
-        rtn_result["Activation quantizer verification"] = verify_clip_activation_quantization(rtn, activation_bits)
-        results.append(rtn_result)
-        del rtn
     else:
-        print("Skipping Original and RTN evaluation; the original model remains the reference.")
+        print("Skipping Original evaluation; the original model remains the reference.")
     if quant_only_method is not None and (evaluate_quant_only or not selected_combinations):
         result = _experiment(
             baseline, baseline, order, None, quant_only_method, calibration_images,
