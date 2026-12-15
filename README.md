@@ -17,7 +17,7 @@ Post-training compression of **CLIP ViT-B/32** for zero-shot classification on t
 | corp | 79.33 | 139.95M | 181.05 | 1288.60 | 5 | 20 |
 | corp then AdaRound | 58.19 | 139.99M | 197.21 | 1383† | 5 | 20 |
 | corp then Ls-vit | 73.19 | 139.99M | 216.37 | 1387.75 | 5 | 20 |
-| corp then Ls-vit with QuAR | 82.22* | 139.99M | 230.90 | 1438.03 | 5 | 20 |
+| corp then Ls-vit with QuAR | 73.19* | 139.99M | 230.90 | 1438.03 | 5 | 20 |
 
 How the numbers were measured:
 - **Latency:** image encoder only, one batch of 64×3×224×224, median of the timed runs.
