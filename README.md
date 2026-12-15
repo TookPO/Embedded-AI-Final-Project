@@ -27,6 +27,10 @@ How the numbers were measured:
 
 On CIFAR-10-C (severity 5), QuAR raises the mean accuracy over 15 corruptions from 50.10% to 55.27%.
 
+<img width="824" height="272" alt="image" src="https://github.com/user-attachments/assets/f95993fb-fddb-42ce-9b59-96548226b320" />
+<img width="839" height="334" alt="image" src="https://github.com/user-attachments/assets/abe61745-599e-4cc4-8ba5-4246bb6aaef3" />
+
+
 ## Repository layout
 
 | Path | Contents |
