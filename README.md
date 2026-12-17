@@ -6,9 +6,6 @@ Post-training compression of **CLIP ViT-B/32** for zero-shot classification on t
 
 **Pipeline:** CORP structured pruning (20% of image MLP units) → LS-ViT W3A3 quantization → QuAR test-time recalibration.
 
-<p align="center">
-  <img src="results/zero_shot_benchmark/fig_accuracy_vs_size.png" width="600">
-</p>
 
 # Embedded-AI-Final-Project
 
