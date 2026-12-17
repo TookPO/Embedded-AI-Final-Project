@@ -1,3 +1,15 @@
+# Pruning and Quantization of CLIP ViT-B/32: A Zero-Shot Evaluation
+
+**📄 [Final Report (PDF)](Embedded_AI_Final_Project.pdf)** · Embedded AI, Chung-Ang University, Fall 2026
+
+Post-training compression of **CLIP ViT-B/32** for zero-shot classification on the Jetson Nano, with no retraining.
+
+**Pipeline:** CORP structured pruning (20% of image MLP units) → LS-ViT W3A3 quantization → QuAR test-time recalibration.
+
+<p align="center">
+  <img src="results/zero_shot_benchmark/fig_accuracy_vs_size.png" width="600">
+</p>
+
 # Embedded-AI-Final-Project
 
 Post-training compression of **CLIP ViT-B/32** for zero-shot classification on the Jetson Nano, with no retraining.
